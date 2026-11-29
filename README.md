@@ -7,11 +7,22 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
 ## Le site
 
 - **Design** : refait de zéro en gardant la direction artistique d'origine (moutarde `#e8bd4a`, encre `#171717`, crème `#f7efdf`), ses textes et ses photos. Typographies Fraunces et DM Sans, hébergées par le site (aucune requête vers Google).
-- **Accueil** : à la une avec l'état d'ouverture en direct (« Ouvert · jusqu'à 13h30 »), carrousel « Burger de la semaine », carte par familles à onglets, click & collect avec panier en forme de ticket, réservation avec choix du jour et des créneaux en un geste, présentation du resto. Barre de raccourcis en bas d'écran sur mobile.
-- **Comptes clients** : inscription avec téléphone obligatoire, validation par le restaurant avant de commander ou réserver, historique et points de fidélité (1 point par euro sur chaque commande retirée).
+- **Accueil** :
+  - photo du burger de la semaine dès le premier écran, état d'ouverture en direct (« Ouvert · jusqu'à 13h30 ») et bandeau d'infos pratiques ;
+  - carte par familles à onglets ;
+  - click & collect avec panier en forme de ticket, réservation avec choix du jour et des créneaux en un geste ;
+  - récapitulatif clair après chaque commande ou réservation ;
+  - barre de raccourcis en bas d'écran sur mobile.
+- **Comptes clients** :
+  - inscription avec téléphone obligatoire ;
+  - validation par le restaurant, désactivable dans l'admin ;
+  - historique et points de fidélité (1 point par euro sur chaque commande retirée) ;
+  - annulation en ligne d'une réservation, ou d'une commande pas encore en préparation ;
+  - modification du nom, du téléphone et du mot de passe ; suppression du compte.
+  - Mot de passe oublié : le restaurant génère un mot de passe provisoire depuis l'admin et le communique par téléphone.
 - **Back-office** (`/admin`) :
-  - tableau de bord jour / semaine / mois, avec suivi des statuts ;
-  - validation des clients ;
+  - tableau de bord jour / semaine / mois avec suivi des statuts, mis à jour automatiquement toutes les 30 secondes (nouvelles commandes, réservations et inscriptions signalées) ;
+  - clients : validation, mot de passe provisoire, suppression ;
   - services et créneaux : **interrupteurs click & collect et réservations en ligne** avec message affiché quand un service est fermé, horaires, capacités, jours d'ouverture ;
   - **fermetures exceptionnelles** d'une journée ou d'un créneau ;
   - **caisse L'Addition** ;
@@ -46,7 +57,7 @@ Content-Type: application/json
 | `src/worker.js` | API : comptes, sessions, créneaux, commandes, réservations, services, fermetures, caisse, administration, photos |
 | `migrations/` | Schéma de la base et données de départ |
 | `scripts/create-admin.mjs` | Création du compte administrateur (le mot de passe n'est jamais stocké en clair) |
-| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (89 contrôles), **uniquement en local** |
+| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (110 contrôles), **uniquement en local** |
 
 Sécurité : mots de passe hachés (PBKDF2-SHA256, 100 000 itérations), cookie de session `HttpOnly` / `Secure` / `SameSite=Lax`, refus des requêtes venant d'un autre site, limitation des tentatives de connexion (10 par e-mail, 30 par IP, sur 15 min), vérification du contenu réel des images envoyées, jeton caisse comparé à temps constant, CSP stricte (aucun script externe).
 

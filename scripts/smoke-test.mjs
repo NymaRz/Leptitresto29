@@ -263,6 +263,73 @@ check('créneau rouvert sous le seuil', r.data.slots.find((x) => x.time === '20:
 await caisse('/api/caisse/v1/creneaux', { method: 'PUT', headers: auth, body: JSON.stringify({ date: DATE, slots: [] }) });
 await admin('/api/admin/caisse', { method: 'PATCH', body: { enabled: false, reservationThreshold: 4, coversThreshold: 0, blockReservations: true, blockPickup: true } });
 
+// Compte client : profil, mot de passe, annulations
+r = await customer('/api/me', { method: 'PATCH', body: { name: 'Client Modifié', phone: '07 00 00 00 01' } });
+check('profil modifié', r.status === 200 && r.data.user.phone === '07 00 00 00 01');
+r = await customer('/api/me/password', { method: 'PATCH', body: { currentPassword: 'faux-mot-de-passe', newPassword: 'nouveau-mot-de-passe' } });
+check('mot de passe actuel faux → 403', r.status === 403);
+r = await customer('/api/me/password', { method: 'PATCH', body: { currentPassword: 'un-mot-de-passe-solide', newPassword: 'nouveau-mot-de-passe' } });
+check('mot de passe changé', r.status === 200);
+r = await customer('/api/slots?kind=reservation&date=' + DATE);
+const freeTable = r.data.slots.find((x) => x.available)?.time;
+r = await customer('/api/reservations', { method: 'POST', body: { phone: '07 00 00 00 01', guests: 2, date: DATE, time: freeTable, note: '' } });
+const myResa = r.data.reservation?.id;
+r = await customer(`/api/me/reservations/${myResa}/cancel`, { method: 'POST' });
+check('réservation annulée par le client', r.status === 200);
+r = await customer(`/api/me/reservations/${myResa}/cancel`, { method: 'POST' });
+check('double annulation → 409', r.status === 409);
+r = await customer('/api/me/history');
+check('motif d\'annulation visible', r.data.reservations.find((x) => x.id === myResa)?.cancelReason === 'Annulée par le client');
+r = await customer('/api/slots?kind=pickup&date=' + DATE);
+const freePickup = r.data.slots.find((x) => x.available)?.time;
+r = await customer('/api/orders', { method: 'POST', body: { date: DATE, time: freePickup, note: '', items: [{ productId: burger.id, quantity: 1 }] } });
+r = await customer(`/api/me/orders/${r.data.order?.id}/cancel`, { method: 'POST' });
+check('commande annulée par le client', r.status === 200);
+r = await customer(`/api/me/orders/${orderId}/cancel`, { method: 'POST' });
+check('commande déjà retirée → 409', r.status === 409);
+r = await guest(`/api/me/orders/${orderId}/cancel`, { method: 'POST' });
+check('annulation sans compte → 401', r.status === 401);
+
+// Mot de passe provisoire donné par le restaurant
+r = await admin(`/api/admin/customers/${customerId}/password`, { method: 'POST' });
+const temp = r.data.password;
+check('mot de passe provisoire', r.status === 200 && /^[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}$/.test(temp || ''));
+r = await customer('/api/session');
+check('client déconnecté après réinitialisation', r.data.user === null);
+r = await customer('/api/auth/login', { method: 'POST', body: { email, password: temp } });
+check('connexion avec le mot de passe provisoire', r.status === 200);
+
+// Validation automatique des nouveaux comptes, puis suppression par le restaurant
+await admin('/api/admin/services', { method: 'PATCH', body: { requireValidation: false } });
+const auto = client();
+r = await auto('/api/auth/register', { method: 'POST', body: { name: 'Client Auto', phone: '06 22 33 44 55', email: `auto-${Date.now()}@test.local`, password: 'un-mot-de-passe-solide' } });
+check('compte validé automatiquement', r.status === 201 && r.data.user.verified === true);
+const autoId = r.data.user?.id;
+await admin('/api/admin/services', { method: 'PATCH', body: { requireValidation: true } });
+r = await auto('/api/slots?kind=pickup&date=' + DATE);
+const autoSlot = r.data.slots.find((x) => x.available)?.time;
+r = await auto('/api/orders', { method: 'POST', body: { date: DATE, time: autoSlot, note: '', items: [{ productId: burger.id, quantity: 1 }] } });
+check('commande du compte auto', r.status === 201);
+r = await admin(`/api/admin/customers/${autoId}`, { method: 'DELETE' });
+check('compte supprimé par le restaurant', r.status === 200);
+r = await auto('/api/session');
+check('session du compte supprimé fermée', r.data.user === null);
+r = await admin('/api/admin/overview?period=day&date=' + DATE);
+check('commandes du compte supprimé effacées', !r.data.orders.some((o) => o.name === 'Client Auto'));
+
+// Suppression de son propre compte
+const leaving = client();
+const leavingEmail = `depart-${Date.now()}@test.local`;
+await leaving('/api/auth/register', { method: 'POST', body: { name: 'Client Départ', phone: '06 33 44 55 66', email: leavingEmail, password: 'un-mot-de-passe-solide' } });
+r = await leaving('/api/me', { method: 'DELETE', body: { password: 'mauvais-mot-de-passe' } });
+check('suppression avec mauvais mot de passe → 403', r.status === 403);
+r = await leaving('/api/me', { method: 'DELETE', body: { password: 'un-mot-de-passe-solide' } });
+check('compte supprimé par le client', r.status === 200);
+r = await leaving('/api/auth/login', { method: 'POST', body: { email: leavingEmail, password: 'un-mot-de-passe-solide' } });
+check('connexion impossible après suppression', r.status === 401);
+r = await admin('/api/me', { method: 'DELETE', body: { password: ADMIN.password } });
+check('compte admin non supprimable → 403', r.status === 403);
+
 // Protections
 r = await admin('/api/admin/content', { method: 'PATCH', body: content, headers: { origin: 'https://exemple-malveillant.test' } });
 check('autre origine → 403', r.status === 403);

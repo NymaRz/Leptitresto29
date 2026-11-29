@@ -23,6 +23,7 @@ const DEFAULT_SETTINGS = {
   slotIntervalMinutes: 15, reservationCapacity: 1, pickupCapacity: 5,
   lunchStartMinutes: 720, lunchEndMinutes: 810, dinnerStartMinutes: 1140, dinnerEndMinutes: 1260,
   openWeekdays: [2, 3, 4, 5],
+  requireValidation: true,
   clickCollectEnabled: true, clickCollectMessage: '',
   reservationsEnabled: true, reservationsMessage: '',
 };
@@ -123,6 +124,14 @@ async function sameSecret(a, b) {
   let diff = 0;
   for (let i = 0; i < x.length; i++) diff |= x.charCodeAt(i) ^ y.charCodeAt(i);
   return diff === 0;
+}
+
+// Mot de passe provisoire lisible au téléphone (sans caractères ambigus).
+function temporaryPassword() {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  const chars = [...bytes].map((b) => alphabet[b % alphabet.length]).join('');
+  return `${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}`;
 }
 
 // ---------- Lecture et validation des requêtes ----------
@@ -427,8 +436,9 @@ async function handleApi(request, env, url) {
     const exists = await env.DB.prepare('SELECT 1 FROM users WHERE email = ?').bind(email).first();
     if (exists) throw new HttpError(409, 'Un compte existe déjà avec cette adresse e-mail.');
     const id = crypto.randomUUID();
-    await env.DB.prepare('INSERT INTO users (id, email, name, phone, role, verified, password_hash) VALUES (?, ?, ?, ?, \'customer\', 0, ?)')
-      .bind(id, email, name, phone, await hashPassword(password)).run();
+    const settings = await getConfig(env, 'settings', DEFAULT_SETTINGS);
+    await env.DB.prepare('INSERT INTO users (id, email, name, phone, role, verified, password_hash) VALUES (?, ?, ?, ?, \'customer\', ?, ?)')
+      .bind(id, email, name, phone, settings.requireValidation ? 0 : 1, await hashPassword(password)).run();
     const created = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
     return json({ user: publicUser(created) }, 201, { 'set-cookie': await createSession(env, id) });
   }
@@ -529,7 +539,7 @@ async function handleApi(request, env, url) {
   if (method === 'GET' && path === '/api/me/history') {
     requireUser(user);
     const { results: reservations } = await env.DB.prepare(
-      'SELECT id, date, time, guests, note, status FROM reservations WHERE user_id = ? ORDER BY date DESC, time DESC LIMIT 50',
+      'SELECT id, date, time, guests, note, status, cancel_reason AS cancelReason FROM reservations WHERE user_id = ? ORDER BY date DESC, time DESC LIMIT 50',
     ).bind(user.id).all();
     const { results: orders } = await env.DB.prepare(
       'SELECT id, date, time, note, status, subtotal_cents FROM orders WHERE user_id = ? ORDER BY date DESC, time DESC LIMIT 50',
@@ -539,6 +549,55 @@ async function handleApi(request, env, url) {
       reservations,
       orders: orders.map((o) => ({ id: o.id, date: o.date, time: o.time, note: o.note, status: o.status, subtotalCents: o.subtotal_cents, items: items[o.id] || [] })),
     });
+  }
+
+  if (method === 'PATCH' && path === '/api/me') {
+    requireUser(user);
+    const body = await readJson(request);
+    const name = text(body.name, { field: 'Le nom', min: 2, max: 80 });
+    const phone = user.role === 'customer' || body.phone ? phoneNumber(body.phone) : '';
+    await env.DB.prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?').bind(name, phone, user.id).run();
+    return json({ user: publicUser({ ...user, name, phone }) });
+  }
+
+  if (method === 'PATCH' && path === '/api/me/password') {
+    requireUser(user);
+    const body = await readJson(request);
+    if (!(await verifyPassword(String(body.currentPassword || ''), user.password_hash))) throw new HttpError(403, 'Mot de passe actuel incorrect.');
+    const next = typeof body.newPassword === 'string' ? body.newPassword : '';
+    if (next.length < 10 || next.length > 128) throw new HttpError(400, 'Le nouveau mot de passe doit contenir entre 10 et 128 caractères.');
+    const token = parseCookies(request)[SESSION_COOKIE] || '';
+    await env.DB.batch([
+      env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(next), user.id),
+      env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?').bind(user.id, await sha256Hex(token)),
+    ]);
+    return json({ ok: true });
+  }
+
+  if (method === 'DELETE' && path === '/api/me') {
+    requireUser(user);
+    if (user.role !== 'customer') throw new HttpError(403, 'Le compte administrateur ne se supprime pas depuis le site.');
+    const body = await readJson(request);
+    if (!(await verifyPassword(String(body.password || ''), user.password_hash))) throw new HttpError(403, 'Mot de passe incorrect.');
+    await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
+    return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
+  }
+
+  if (method === 'POST' && (m = path.match(/^\/api\/me\/(orders|reservations)\/([\w-]{1,64})\/cancel$/))) {
+    requireUser(user);
+    const [, kind, id] = m;
+    const record = await env.DB.prepare(`SELECT * FROM ${kind} WHERE id = ? AND user_id = ?`).bind(id, user.id).first();
+    if (!record) throw new HttpError(404, 'Demande introuvable.');
+    const now = parisNow();
+    const upcoming = record.date > now.date || (record.date === now.date && toMinutes(record.time) > now.minutes);
+    if (kind === 'orders') {
+      if (!upcoming || record.status !== 'TO_PREPARE') throw new HttpError(409, 'Cette commande est déjà en préparation : appelez le restaurant pour la modifier.');
+      await env.DB.prepare("UPDATE orders SET status = 'CANCELLED' WHERE id = ?").bind(id).run();
+    } else {
+      if (!upcoming || !['PENDING', 'CONFIRMED'].includes(record.status)) throw new HttpError(409, 'Cette réservation ne peut plus être annulée en ligne : appelez le restaurant.');
+      await env.DB.prepare("UPDATE reservations SET status = 'CANCELLED', cancel_reason = 'Annulée par le client' WHERE id = ?").bind(id).run();
+    }
+    return json({ ok: true });
   }
 
   // --- Administration ---
@@ -605,7 +664,7 @@ async function handleApi(request, env, url) {
   if (method === 'PATCH' && path === '/api/admin/services') {
     const body = await readJson(request);
     const settings = await getConfig(env, 'settings', DEFAULT_SETTINGS);
-    for (const key of ['clickCollectEnabled', 'reservationsEnabled']) {
+    for (const key of ['clickCollectEnabled', 'reservationsEnabled', 'requireValidation']) {
       if (key in body) {
         if (typeof body[key] !== 'boolean') throw new HttpError(400, 'Valeur invalide.');
         settings[key] = body[key];
@@ -755,6 +814,23 @@ async function handleApi(request, env, url) {
       await env.DB.batch(ordered.map((s, i) => env.DB.prepare('UPDATE slides SET sort_order = ? WHERE id = ?').bind((i + 1) * 10, s.id)));
       return json({ ok: true });
     }
+  }
+
+  if (method === 'POST' && (m = path.match(/^\/api\/admin\/customers\/([\w-]{1,64})\/password$/))) {
+    const target = await env.DB.prepare("SELECT id FROM users WHERE id = ? AND role = 'customer'").bind(m[1]).first();
+    if (!target) throw new HttpError(404, 'Client introuvable.');
+    const password = temporaryPassword();
+    await env.DB.batch([
+      env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(password), target.id),
+      env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(target.id),
+    ]);
+    return json({ password });
+  }
+
+  if (method === 'DELETE' && (m = path.match(/^\/api\/admin\/customers\/([\w-]{1,64})$/))) {
+    const r = await env.DB.prepare("DELETE FROM users WHERE id = ? AND role = 'customer'").bind(m[1]).run();
+    if (!r.meta.changes) throw new HttpError(404, 'Client introuvable.');
+    return json({ ok: true });
   }
 
   if (method === 'PATCH' && (m = path.match(/^\/api\/admin\/customers\/([\w-]{1,64})$/))) {

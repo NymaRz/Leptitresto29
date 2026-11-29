@@ -99,24 +99,25 @@ export function toast(message, type = 'ok') {
 }
 
 // Boîte de dialogue de confirmation (avec saisie facultative), sans window.prompt.
-export function ask({ title, message = '', input = null, confirmLabel = 'Confirmer', danger = false }) {
+export function ask({ title, message = '', input = null, confirmLabel = 'Confirmer', danger = false, hideCancel = false, highlight = '' }) {
   return new Promise((resolve) => {
     const dialog = document.createElement('dialog');
     dialog.className = 'dialog';
     dialog.innerHTML = `<form method="dialog" class="dialog__body">
       <h2>${esc(title)}</h2>${message ? `<p>${esc(message)}</p>` : ''}
-      ${input ? `<label class="field"><span>${esc(input.label)}</span><input name="value" required minlength="${input.minLength || 0}" maxlength="${input.maxLength || 200}" placeholder="${esc(input.placeholder || '')}"></label>` : ''}
-      <div class="dialog__actions"><button type="button" class="btn btn--ghost" value="cancel">Annuler</button><button class="btn ${danger ? 'btn--danger' : 'btn--ink'}" value="ok">${esc(confirmLabel)}</button></div>
+      ${highlight ? `<p class="dialog__highlight">${esc(highlight)}</p>` : ''}
+      ${input ? `<label class="field"><span>${esc(input.label)}</span><input name="value" type="${input.type || 'text'}" required minlength="${input.minLength || 0}" maxlength="${input.maxLength || 200}" placeholder="${esc(input.placeholder || '')}" ${input.type === 'password' ? 'autocomplete="current-password"' : ''}></label>` : ''}
+      <div class="dialog__actions">${hideCancel ? '' : '<button type="button" class="btn btn--ghost" value="cancel">Annuler</button>'}<button class="btn ${danger ? 'btn--danger' : 'btn--ink'}" value="ok">${esc(confirmLabel)}</button></div>
     </form>`;
     document.body.append(dialog);
     const form = dialog.querySelector('form');
-    dialog.querySelector('[value="cancel"]').addEventListener('click', () => dialog.close('cancel'));
+    dialog.querySelector('[value="cancel"]')?.addEventListener('click', () => dialog.close('cancel'));
     form.addEventListener('submit', (event) => {
       if (input && !form.reportValidity()) { event.preventDefault(); return; }
     });
     dialog.addEventListener('close', () => {
       const ok = dialog.returnValue === 'ok';
-      const value = input ? form.elements.value.value.trim() : true;
+      const value = input ? (input.type === 'password' ? form.elements.value.value : form.elements.value.value.trim()) : true;
       dialog.remove();
       resolve(ok ? value : false);
     });

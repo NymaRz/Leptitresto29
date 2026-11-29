@@ -1,6 +1,6 @@
 // Connexion et création de compte.
 
-import { $, $$, icon, toast, busy } from '../util.js';
+import { $, $$, esc, icon, toast, busy } from '../util.js';
 import { api } from '../api.js';
 import { state } from '../store.js';
 
@@ -28,6 +28,7 @@ export function render() {
           <label class="field"><span>Adresse e-mail</span><input required name="email" type="email" autocomplete="email"></label>
           <label class="field"><span>Mot de passe</span><input required name="password" type="password" autocomplete="current-password"></label>
           <button class="btn btn--ink btn--block">Se connecter</button>
+          <p class="tiny">Mot de passe oublié ? Appelez le restaurant au <a href="tel:${esc((state.content.phone || '').replace(/[^\d+]/g, ''))}">${esc(state.content.phone)}</a> : il vous donnera un mot de passe provisoire, à changer ensuite dans votre compte.</p>
         </form>
         <form id="register-form" class="stack" ${tab === 'register' ? '' : 'hidden'}>
           <label class="field"><span>Prénom et nom</span><input required name="name" minlength="2" maxlength="80" autocomplete="name"></label>

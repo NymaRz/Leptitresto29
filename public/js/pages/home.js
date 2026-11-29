@@ -93,11 +93,15 @@ function hero() {
   const c = state.content;
   const s = state.services;
   const status = openStatus();
+  const mapUrl = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(`${c.restaurantName} ${c.address}`);
   return `<section class="hero" id="top">
     <div class="wrap hero__grid">
-      <div class="hero__copy">
+      <div class="hero__head">
         <p class="eyebrow">${esc(c.heroEyebrow)}</p>
         <h1 class="hero__title">${accentTitle(c.heroTitle)}</h1>
+      </div>
+      <div class="hero__media">${carouselHtml()}</div>
+      <div class="hero__body">
         <p class="lead">${esc(c.heroText)}</p>
         <div class="hero__cta">
           ${s.clickCollect.enabled
@@ -105,18 +109,17 @@ function hero() {
             : `<a class="btn btn--ink btn--lg" href="#carte">${icon('book')}Découvrir la carte</a>`}
           ${s.reservations.enabled ? `<a class="btn btn--outline btn--lg" href="#reserver">${icon('calendar')}Réserver une table</a>` : ''}
         </div>
+        <p class="status-pill${status.open ? ' is-open' : ''}"><span class="dot" aria-hidden="true"></span>${esc(status.text)}</p>
       </div>
-      <aside class="ticket" aria-label="Infos pratiques du jour">
-        <p class="ticket__status${status.open ? ' is-open' : ''}"><span class="dot" aria-hidden="true"></span>${esc(status.text)}</p>
-        <dl class="ticket__rows">
-          <div><dt>${icon('clock', 18)}Aujourd’hui</dt><dd>${esc(todayHours())}</dd></div>
-          <div><dt>${icon('pin', 18)}Adresse</dt><dd>${esc(c.address)}</dd></div>
-          <div><dt>${icon('phone', 18)}Téléphone</dt><dd><a href="${telHref()}">${esc(c.phone)}</a></dd></div>
-        </dl>
-        <p class="ticket__foot">${esc(c.openingHours)}</p>
-      </aside>
     </div>
-    <div class="wrap">${carouselHtml()}</div>
+    <div class="wrap">
+      <dl class="infobar">
+        <div><dt>${icon('clock', 18)}Aujourd’hui</dt><dd>${esc(todayHours())}</dd></div>
+        <div><dt>${icon('calendar', 18)}Horaires</dt><dd>${esc(c.openingHours)}</dd></div>
+        <div><dt>${icon('pin', 18)}Adresse</dt><dd><a href="${esc(mapUrl)}" target="_blank" rel="noopener">${esc(c.address)}</a></dd></div>
+        <div><dt>${icon('phone', 18)}Réserver ou commander</dt><dd><a class="infobar__phone" href="${telHref()}">${esc(c.phone)}</a></dd></div>
+      </dl>
+    </div>
   </section>`;
 }
 
@@ -288,21 +291,35 @@ function commander() {
           <ul class="picks" id="order-picks">${group ? picks(group) : ''}</ul>
           <div id="order-note">${group?.gourmand ? gourmandNote() : ''}</div>
         </div>
-        <aside class="receipt" id="basket" aria-label="Votre panier">
-          <header class="receipt__head"><span>Votre commande</span><small>Retrait au ${esc(state.content.address)}</small></header>
-          <div id="basket-summary">${basketSummary()}</div>
-          <form id="order-form" class="receipt__form" novalidate>
-            <fieldset class="field"><legend>Jour de retrait</legend>${dayChips('order', order)}</fieldset>
-            <fieldset class="field"><legend>Créneau de retrait</legend><div class="slot-chips" id="order-slots">${slotChips(order)}</div></fieldset>
-            <label class="field"><span>Une précision ?</span><textarea name="note" maxlength="300" rows="2" placeholder="Ex. sans oignons"></textarea></label>
-            <button class="btn btn--ink btn--block" type="submit">Commander et retirer</button>
-            <p class="tiny">Le paiement se fait directement au restaurant.</p>
-          </form>
-        </aside>
+        <aside class="receipt" id="basket" aria-label="Votre panier">${basketInner()}</aside>
       </div>
     </div>
     <a class="basket-bar" href="#basket" id="basket-bar" hidden></a>
   </section>`;
+}
+
+function basketInner() {
+  return `<header class="receipt__head"><span>Votre commande</span><small>Retrait au ${esc(state.content.address)}</small></header>
+    <div id="basket-summary">${basketSummary()}</div>
+    <form id="order-form" class="receipt__form" novalidate>
+      <fieldset class="field"><legend>Jour de retrait</legend>${dayChips('order', order)}</fieldset>
+      <fieldset class="field"><legend>Créneau de retrait</legend><div class="slot-chips" id="order-slots">${slotChips(order)}</div></fieldset>
+      <label class="field"><span>Une précision ?</span><textarea name="note" maxlength="300" rows="2" placeholder="Ex. sans oignons"></textarea></label>
+      <button class="btn btn--ink btn--block" type="submit">Commander et retirer</button>
+      <p class="tiny">Le paiement se fait directement au restaurant.</p>
+    </form>`;
+}
+
+function confirmation({ title, lines, total, when, note, link, linkLabel, again, againLabel }) {
+  return `<div class="confirm" role="status">
+    <span class="confirm__icon">${icon('check', 30)}</span>
+    <h3>${esc(title)}</h3>
+    <p class="confirm__when">${esc(when)}</p>
+    ${lines ? `<ul class="receipt__lines">${lines.map((l) => `<li><span class="qty">${l.quantity}×</span><span class="name">${esc(l.productName)}</span></li>`).join('')}</ul>` : ''}
+    ${total ? `<div class="receipt__total"><span>À régler au retrait</span><strong>${money(total)}</strong></div>` : ''}
+    <p class="tiny">${esc(note)}</p>
+    <div class="confirm__actions"><a class="btn btn--ink btn--block" href="${link}">${esc(linkLabel)}</a><button type="button" class="btn btn--ghost btn--block" data-again="${again}">${esc(againLabel)}</button></div>
+  </div>`;
 }
 
 function refreshBasket() {
@@ -320,7 +337,7 @@ function updateBasketBar() {
   const count = [...order.basket.values()].reduce((s, q) => s + q, 0);
   const total = lines.reduce((s, l) => s + l.total, 0);
   bar.innerHTML = `${icon('bag')}<span>${count} article${count > 1 ? 's' : ''} · <strong>${money(total)}</strong></span><span class="basket-bar__go">Mon panier ${icon('right', 16)}</span>`;
-  bar.hidden = !count || bar.dataset.basketVisible === 'true';
+  bar.hidden = !count || bar.dataset.basketVisible === 'true' || bar.dataset.sectionVisible !== 'true';
 }
 
 async function submitOrder(form) {
@@ -334,11 +351,17 @@ async function submitOrder(form) {
   await busy(form.querySelector('[type=submit]'), async () => {
     try {
       const result = await api('/api/orders', { method: 'POST', body: { date: order.date, time: order.time, note: form.elements.note.value, items } });
-      toast(`Commande reçue : retrait ${slotLabel(result.order.date, result.order.time)}. Paiement sur place.`);
-      order.basket.clear(); order.gourmand.clear();
-      form.elements.note.value = '';
-      refreshBasket();
-      loadSlots('pickup');
+      order.basket.clear(); order.gourmand.clear(); order.time = '';
+      const group = menuGroups().find((g) => g.id === order.group);
+      if (group) $('#order-picks').innerHTML = picks(group);
+      updateBasketBar();
+      $('#basket').innerHTML = confirmation({
+        title: 'Commande envoyée !', when: `Retrait ${slotLabel(result.order.date, result.order.time)}`,
+        lines: result.order.items, total: result.order.subtotalCents,
+        note: 'Le restaurant la prépare pour votre créneau. Paiement sur place, au retrait.',
+        link: '/compte', linkLabel: 'Suivre ma commande', again: 'order', againLabel: 'Nouvelle commande',
+      });
+      $('#basket').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) {
       toast(e.message, 'error');
       if (e.status === 409) loadSlots('pickup');
@@ -363,7 +386,13 @@ function reserver() {
           <li>${icon('phone')}Un grand groupe, une question ? <a href="${telHref()}">${esc(state.content.phone)}</a></li>
         </ul>
       </div>
-      <form class="card booking__form" id="booking-form" novalidate>
+      ${bookingForm()}
+    </div>
+  </section>`;
+}
+
+function bookingForm() {
+  return `<form class="card booking__form" id="booking-form" novalidate>
         ${gate('reservation')}
         <div class="field"><span class="field__label">Nombre de personnes</span>
           <div class="stepper stepper--lg" role="group" aria-label="Nombre de personnes">
@@ -377,9 +406,7 @@ function reserver() {
         <label class="field"><span>Téléphone</span><input name="phone" type="tel" required maxlength="24" autocomplete="tel" inputmode="tel" value="${esc(state.user?.phone || '')}"></label>
         <label class="field"><span>Demande particulière</span><textarea name="note" maxlength="500" rows="2" placeholder="Allergie, poussette, préférence de table…"></textarea></label>
         <button class="btn btn--mustard btn--block" type="submit">Demander cette réservation</button>
-      </form>
-    </div>
-  </section>`;
+      </form>`;
 }
 
 async function submitBooking(form) {
@@ -389,9 +416,13 @@ async function submitBooking(form) {
   await busy(form.querySelector('[type=submit]'), async () => {
     try {
       const result = await api('/api/reservations', { method: 'POST', body: { phone: form.elements.phone.value, guests: booking.guests, date: booking.date, time: booking.time, note: form.elements.note.value } });
-      toast(`Réservation confirmée : ${result.reservation.guests} pers. ${slotLabel(result.reservation.date, result.reservation.time)}.`);
-      form.elements.note.value = '';
-      loadSlots('reservation');
+      const r = result.reservation;
+      booking.time = '';
+      form.outerHTML = `<div class="card booking__form">${confirmation({
+        title: 'Table réservée !', when: `${r.guests} personne${r.guests > 1 ? 's' : ''} · ${slotLabel(r.date, r.time)}`,
+        note: 'Un empêchement ? Annulez depuis votre compte ou appelez le restaurant.',
+        link: '/compte', linkLabel: 'Voir mes réservations', again: 'booking', againLabel: 'Nouvelle réservation',
+      })}</div>`;
     } catch (e) {
       toast(e.message, 'error');
       if (e.status === 409) loadSlots('reservation');
@@ -404,7 +435,6 @@ async function submitBooking(form) {
 function resto() {
   const c = state.content;
   return `<section class="section section--cream resto" id="resto">
-    <span class="resto__numeral" aria-hidden="true">29</span>
     <div class="wrap resto__grid">
       <div class="resto__media">
         <figure class="resto__facade"><img src="/resto/facade-le-ptit-resto-29.jpg" alt="Façade du P’tit Resto 29 à Fouesnant" width="960" height="720" loading="lazy">
@@ -490,6 +520,12 @@ export function mount(root) {
       $$('[data-slot]', slot.closest('.slot-chips')).forEach((b) => b.setAttribute('aria-pressed', String(b === slot)));
       return;
     }
+    const again = t.closest('[data-again]');
+    if (again) {
+      if (again.dataset.again === 'order') { $('#basket').innerHTML = basketInner(); updateBasketBar(); loadSlots('pickup'); }
+      else { again.closest('.booking__form').outerHTML = bookingForm(); loadSlots('reservation'); }
+      return;
+    }
     const guests = t.closest('[data-guests]');
     if (guests) {
       booking.guests = Math.max(1, Math.min(state.services.reservations.maxGuests, booking.guests + Number(guests.dataset.guests)));
@@ -507,14 +543,26 @@ export function mount(root) {
     if (t.matches('[data-day-input]') && t.value) selectDay(t.dataset.dayInput === 'order' ? 'pickup' : 'reservation', t.value);
   });
 
-  $('#order-form', root)?.addEventListener('submit', (e) => { e.preventDefault(); submitOrder(e.currentTarget); });
-  $('#booking-form', root)?.addEventListener('submit', (e) => { e.preventDefault(); submitBooking(e.currentTarget); });
+  root.addEventListener('submit', (e) => {
+    if (e.target.id === 'order-form') { e.preventDefault(); submitOrder(e.target); }
+    if (e.target.id === 'booking-form') { e.preventDefault(); submitBooking(e.target); }
+  });
+
+  // Onglets : flèches gauche / droite.
+  root.addEventListener('keydown', (e) => {
+    const tab = e.target.closest('[role=tab]');
+    if (!tab || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    const list = $$('[role=tab]', tab.parentElement);
+    const next = list[(list.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : -1) + list.length) % list.length];
+    next.focus(); next.click(); e.preventDefault();
+  });
 
   // Barre « Mon panier » sur mobile, masquée quand le panier est déjà à l'écran.
   const basket = $('#basket', root);
   const bar = $('#basket-bar', root);
   if (basket && bar && 'IntersectionObserver' in window) {
     new IntersectionObserver(([entry]) => { bar.dataset.basketVisible = String(entry.isIntersecting); updateBasketBar(); }).observe(basket);
+    new IntersectionObserver(([entry]) => { bar.dataset.sectionVisible = String(entry.isIntersecting); updateBasketBar(); }).observe($('#commander', root));
   }
   updateBasketBar();
 

@@ -108,7 +108,8 @@ function dashboard() {
 
 function clients() {
   const list = data.overview.customers;
-  return `${head('Comptes clients', 'Validation des clients.', 'Un clic débloque ou rebloque les réservations et commandes d’un client.')}
+  const manual = data.overview.settings.requireValidation;
+  return `${head('Comptes clients', 'Vos clients.', manual ? 'Un clic débloque ou rebloque les réservations et commandes d’un client. Mot de passe oublié : générez un mot de passe provisoire et donnez-le par téléphone.' : 'Les nouveaux comptes sont validés automatiquement (réglage dans « Services & créneaux »).')}
     <div class="toolbar"><label class="field field--inline field--grow"><span>${icon('users', 18)}</span><input type="search" id="client-filter" placeholder="Rechercher un nom, un e-mail, un téléphone" aria-label="Rechercher un client"></label>
       <strong class="toolbar__range">${list.length} compte${list.length > 1 ? 's' : ''} · ${pendingCount()} à valider</strong></div>
     <section class="card">
@@ -116,7 +117,9 @@ function clients() {
         <div class="row__avatar" aria-hidden="true">${esc(c.name.trim().charAt(0).toUpperCase())}</div>
         <div class="row__body"><strong>${esc(c.name)}</strong><span>${esc(c.email)} · <a href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a></span></div>
         <div class="row__side">${c.verified ? '<span class="badge badge--ok">Validé</span>' : '<span class="badge badge--wait">À valider</span>'}
-          <button type="button" class="btn btn--sm ${c.verified ? 'btn--ghost' : 'btn--ink'}" data-customer="${c.id}" data-verified="${!c.verified}">${c.verified ? 'Retirer la validation' : 'Valider'}</button></div>
+          <button type="button" class="btn btn--sm ${c.verified ? 'btn--ghost' : 'btn--ink'}" data-customer="${c.id}" data-verified="${!c.verified}">${c.verified ? 'Retirer la validation' : 'Valider'}</button>
+          <button type="button" class="icon-btn" data-reset-password="${c.id}" data-name="${esc(c.name)}" aria-label="Mot de passe provisoire pour ${esc(c.name)}" title="Mot de passe provisoire">${icon('lock', 18)}</button>
+          <button type="button" class="icon-btn icon-btn--danger" data-delete-customer="${c.id}" data-name="${esc(c.name)}" aria-label="Supprimer le compte de ${esc(c.name)}" title="Supprimer le compte">${icon('trash', 18)}</button></div>
       </li>`).join('')}</ul>` : '<p class="muted">Aucun compte client pour le moment.</p>'}
     </section>`;
 }
@@ -143,6 +146,10 @@ function creneaux() {
       ${serviceForm('cc-form', 'clickCollectEnabled', 'clickCollectMessage', 'Click & collect', 'Commandes à emporter, payées au retrait.')}
       ${serviceForm('res-form', 'reservationsEnabled', 'reservationsMessage', 'Réservations en ligne', 'Tables réservées depuis le site.')}
     </div>
+    <section class="card">
+      <header class="card__head"><h2>Nouveaux comptes clients</h2><p>Avec la validation manuelle, un client ne peut ni réserver ni commander tant que vous n’avez pas validé son compte.</p></header>
+      ${serviceSwitch('requireValidation', 'Validation manuelle des comptes', s.requireValidation, 'Vous validez chaque nouveau client.', 'Les nouveaux clients peuvent commander tout de suite.')}
+    </section>
     <form class="card" id="settings-form">
       <header class="card__head"><h2>Horaires et capacités</h2><p>Les limites s’appliquent immédiatement aux futurs créneaux.</p></header>
       <div class="form-grid">
@@ -184,7 +191,7 @@ function caisse() {
   return `${head('Connecteur caisse', 'Caisse L’Addition.', 'Quand la caisse signale beaucoup de réservations sur un créneau, ce créneau se ferme automatiquement sur le site.')}
     <section class="kpis">
       <article><span>Jeton d’accès</span><strong class="${c.tokenConfigured ? 'is-ok' : 'is-wait'}">${c.tokenConfigured ? 'Configuré' : 'À configurer'}</strong><small>${c.tokenConfigured ? 'La caisse peut envoyer ses créneaux.' : 'Voir « Brancher L’Addition » ci-dessous.'}</small></article>
-      <article><span>Dernier envoi de la caisse</span><strong>${c.lastSync ? esc(new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Paris' }).format(new Date(c.lastSync.at))) : '—'}</strong><small>${c.lastSync ? `${c.lastSync.slots} créneau${c.lastSync.slots > 1 ? 'x' : ''} pour le ${esc(dateShort(c.lastSync.date))}` : 'Aucun envoi reçu pour l’instant.'}</small></article>
+      <article><span>Dernier envoi de la caisse</span><strong class="kpi-text">${c.lastSync ? esc(new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Paris' }).format(new Date(c.lastSync.at))) : '—'}</strong><small>${c.lastSync ? `${c.lastSync.slots} créneau${c.lastSync.slots > 1 ? 'x' : ''} pour le ${esc(dateShort(c.lastSync.date))}` : 'Aucun envoi reçu pour l’instant.'}</small></article>
       <article><span>Fermeture automatique</span><strong class="${cfg.enabled ? 'is-ok' : ''}">${cfg.enabled ? 'Active' : 'Inactive'}</strong><small>${cfg.enabled ? `Dès ${cfg.reservationThreshold || '—'} résas${cfg.coversThreshold ? ` ou ${cfg.coversThreshold} couverts` : ''}` : 'Les données de la caisse sont ignorées.'}</small></article>
     </section>
     <div class="admin-cols">
@@ -329,11 +336,54 @@ export function render() {
   return layout();
 }
 
+let pollTimer = null;
+let knownIds = null;
+window.addEventListener('focus', () => { document.title = document.title.replace(/^\(\d+\) /, ''); });
+
+export function unmount() {
+  clearInterval(pollTimer);
+  pollTimer = null;
+  document.title = document.title.replace(/^\(\d+\) /, '');
+}
+
 export function mount(root) {
   if (!isAdmin()) return;
+  clearInterval(pollTimer);
+  const idsOf = (o) => new Set([...o.reservations.map((r) => r.id), ...o.orders.map((x) => x.id), ...o.customers.map((c) => c.id)]);
+  knownIds = data.overview ? idsOf(data.overview) : null;
+
+  // Le tableau de bord se met à jour tout seul : nouvelles commandes, réservations et inscriptions.
+  pollTimer = setInterval(async () => {
+    if (document.hidden || !data.overview || document.querySelector('dialog[open]')) return;
+    const active = document.activeElement;
+    if (active && root.contains(active) && active.matches('input, select, textarea')) return;
+    try {
+      const fresh = await api(`/api/admin/overview?period=${data.period}&date=${data.date}`);
+      const ids = idsOf(fresh);
+      const added = knownIds ? [...ids].filter((id) => !knownIds.has(id)) : [];
+      knownIds = ids;
+      if (JSON.stringify(fresh) === JSON.stringify(data.overview)) return;
+      data.overview = fresh;
+      if (data.section === '' || data.section === 'clients') {
+        const y = window.scrollY;
+        root.innerHTML = layout();
+        window.scrollTo(0, y);
+      }
+      if (added.length) {
+        const orders = fresh.orders.filter((x) => added.includes(x.id)).length;
+        const resas = fresh.reservations.filter((x) => added.includes(x.id)).length;
+        const clients = fresh.customers.filter((x) => added.includes(x.id)).length;
+        const parts = [orders && `${orders} commande${orders > 1 ? 's' : ''}`, resas && `${resas} réservation${resas > 1 ? 's' : ''}`, clients && `${clients} inscription${clients > 1 ? 's' : ''}`].filter(Boolean);
+        toast(`Nouveau : ${parts.join(', ')}.`);
+        const n = Number((document.title.match(/^\((\d+)\)/) || [0, 0])[1]) + added.length;
+        document.title = `(${n}) ` + document.title.replace(/^\(\d+\) /, '');
+      }
+    } catch { /* nouvel essai au prochain passage */ }
+  }, 30000);
 
   async function refresh() {
     await load(location.pathname);
+    if (data.overview) knownIds = idsOf(data.overview);
     const y = window.scrollY;
     root.innerHTML = layout();
     window.scrollTo(0, y);
@@ -348,6 +398,21 @@ export function mount(root) {
     if (period) { data.period = period.dataset.period; return run(null, async () => {}); }
     const customer = t.closest('[data-customer]');
     if (customer) return run(customer, () => api(`/api/admin/customers/${customer.dataset.customer}`, { method: 'PATCH', body: { verified: customer.dataset.verified === 'true' } }), 'Compte client mis à jour.');
+    const reset = t.closest('[data-reset-password]');
+    if (reset) {
+      if (!(await ask({ title: `Mot de passe provisoire pour ${reset.dataset.name} ?`, message: 'L’ancien mot de passe ne fonctionnera plus et le client sera déconnecté de ses appareils.', confirmLabel: 'Générer' }))) return;
+      return busy(reset, async () => {
+        try {
+          const { password } = await api(`/api/admin/customers/${reset.dataset.resetPassword}/password`, { method: 'POST' });
+          await ask({ title: 'Mot de passe provisoire', message: `Communiquez-le à ${reset.dataset.name} par téléphone. Il pourra le changer depuis son compte.`, highlight: password, confirmLabel: 'C’est noté', hideCancel: true });
+        } catch (e) { toast(e.message, 'error'); }
+      });
+    }
+    const delCustomer = t.closest('[data-delete-customer]');
+    if (delCustomer) {
+      if (!(await ask({ title: `Supprimer le compte de ${delCustomer.dataset.name} ?`, message: 'Ses informations, réservations et commandes seront effacées définitivement.', confirmLabel: 'Supprimer', danger: true }))) return;
+      return run(delCustomer, () => api(`/api/admin/customers/${delCustomer.dataset.deleteCustomer}`, { method: 'DELETE' }), 'Compte client supprimé.');
+    }
     const delBlock = t.closest('[data-delete-block]');
     if (delBlock) return run(delBlock, () => api(`/api/admin/blocks/${delBlock.dataset.deleteBlock}`, { method: 'DELETE' }), 'Créneau rouvert.');
     const edit = t.closest('[data-edit-product]');
@@ -378,14 +443,15 @@ export function mount(root) {
   root.addEventListener('change', async (event) => {
     const t = event.target;
     if (t.id === 'admin-date' && t.value) { data.date = t.value; return run(null, async () => {}); }
-    if (t.matches('[data-service]') && !t.closest('form')) {
+    if (t.matches('[data-service]') && !t.closest('form') && t.dataset.service !== 'requireValidation') {
       const on = t.checked;
       return run(null, () => api('/api/admin/services', { method: 'PATCH', body: { [t.dataset.service]: on } }),
         `${t.dataset.service === 'clickCollectEnabled' ? 'Click & collect' : 'Réservations en ligne'} ${on ? 'ouvert' : 'fermé'} sur le site.`);
     }
-    if (t.matches('form [data-service]')) {
+    if (t.matches('form [data-service], [data-service="requireValidation"]')) {
       const on = t.checked;
-      return run(null, () => api('/api/admin/services', { method: 'PATCH', body: { [t.dataset.service]: on } }), on ? 'Service ouvert sur le site.' : 'Service fermé sur le site.');
+      const labels = { requireValidation: on ? 'Validation manuelle activée.' : 'Les nouveaux comptes seront validés automatiquement.' };
+      return run(null, () => api('/api/admin/services', { method: 'PATCH', body: { [t.dataset.service]: on } }), labels[t.dataset.service] || (on ? 'Service ouvert sur le site.' : 'Service fermé sur le site.'));
     }
     if (t.matches('[data-toggle-product]')) {
       const p = data.products.find((x) => x.id === t.dataset.toggleProduct);
