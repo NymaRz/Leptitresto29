@@ -26,7 +26,7 @@ function header() {
   const [href, label] = accountLink();
   return `<a class="skip" href="#contenu">Aller au contenu</a>
   <header class="topbar"><div class="wrap topbar__in">
-    <a class="brand" href="/" aria-label="${esc(c.restaurantName)}, accueil"><img src="/brand/logo-rond.webp" alt="" width="44" height="44"><span class="brand__name">${esc(c.restaurantName)}<small>${esc(c.town)}</small></span></a>
+    <a class="brand" href="/" aria-label="${esc(c.restaurantName)}, accueil"><img src="/brand/logo-rond.webp" alt="" width="46" height="46"><span class="brand__name">${esc(c.restaurantName)}<small>${esc(c.town)}</small></span></a>
     <nav class="topnav" aria-label="Navigation principale">
       <a href="/#carte">La carte</a>
       ${s.clickCollect.enabled ? '<a href="/#commander">Click & collect</a>' : ''}
@@ -34,7 +34,10 @@ function header() {
       <a href="/exposition">Exposition</a>
       <a href="/#resto">Le resto</a>
     </nav>
-    <a class="btn btn--sm btn--outline topbar__account" href="${href}">${icon('user', 18)}<span>${label}</span></a>
+    <div class="topbar__actions">
+      <a class="topbar__account" href="${href}" aria-label="${label}" title="${label}">${icon('user', 20)}</a>
+      ${s.clickCollect.enabled ? `<a class="btn btn--gold btn--sm topbar__cta" href="/#commander">${icon('bag', 18)}<span>Commander</span></a>` : ''}
+    </div>
   </div></header>`;
 }
 
@@ -52,15 +55,35 @@ function tabbar(path) {
 
 function footer() {
   const c = state.content;
-  return `<footer class="footer">
-    <div class="wrap footer__grid">
-      <div class="footer__brand"><img src="/brand/logo-rond.webp" alt="" width="64" height="64" loading="lazy"><p><strong>${esc(c.restaurantName)}</strong><br>Burgers maison depuis 2015</p></div>
-      <div><h2>Adresse</h2><p>${esc(c.address)}</p></div>
-      <div><h2>Horaires</h2><p>${esc(c.openingHours)}</p></div>
-      <div><h2>Réserver ou commander</h2><p><a href="tel:${esc((c.phone || '').replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a></p></div>
+  return `<footer class="footer footer2">
+    <div class="wrap">
+      <p class="footer2__sign" aria-hidden="true">${esc(c.restaurantName)}</p>
+      <div class="ornament" aria-hidden="true"><span></span><i>✦</i><span></span></div>
+      <div class="footer__grid">
+        <div class="footer__brand"><img src="/brand/logo-rond.webp" alt="" width="64" height="64" loading="lazy"><p><strong>${esc(c.restaurantName)}</strong><br>Burgers maison depuis 2015</p></div>
+        <div><h2>Adresse</h2><p>${esc(c.address)}</p></div>
+        <div><h2>Horaires</h2><p>${esc(c.openingHours)}</p></div>
+        <div><h2>Réserver ou commander</h2><p><a class="footer2__phone" href="tel:${esc((c.phone || '').replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a></p></div>
+      </div>
+      <div class="footer__legal"><span>© ${new Date().getFullYear()} ${esc(c.restaurantName)} · Fait maison à ${esc(c.town)}</span><span><a href="/exposition">L’exposition</a> · <a href="/mentions-legales">Mentions légales et confidentialité</a></span></div>
     </div>
-    <div class="wrap footer__legal"><span>© ${new Date().getFullYear()} ${esc(c.restaurantName)}</span><a href="/mentions-legales">Mentions légales et confidentialité</a></div>
   </footer>`;
+}
+
+// Apparition douce des blocs au défilement (désactivée si l'utilisateur limite les animations).
+function setupReveal(root) {
+  const items = root.querySelectorAll('[data-reveal]');
+  if (!('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    items.forEach((el) => el.classList.add('is-in'));
+    return;
+  }
+  document.documentElement.classList.add('js-reveal');
+  const io = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) { entry.target.classList.add('is-in'); io.unobserve(entry.target); }
+    }
+  }, { rootMargin: '0px 0px -6% 0px', threshold: 0.06 });
+  items.forEach((el) => io.observe(el));
 }
 
 function scrollToHash(smooth) {
@@ -96,6 +119,7 @@ export async function render(opts = {}) {
   view.innerHTML = layout === 'admin' ? page.render(path) : `${header()}<div id="contenu" class="page">${page.render(path)}</div>${footer()}${tabbar(path)}`;
   app.replaceChildren(view);
   page.mount?.(view.querySelector('.page') || view, { navigate, path, refreshView });
+  setupReveal(view);
   // Administrateur : dépôt de photos aux emplacements du site (mode « Photos » à activer sur les pages publiques).
   if (state.user?.role === 'admin') {
     if (layout === 'admin') document.body.classList.add('photo-edit');

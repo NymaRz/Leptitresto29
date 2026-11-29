@@ -10,7 +10,7 @@ export function render() {
   return `<main class="auth">
     <div class="wrap auth__grid">
       <section class="auth__intro">
-        <p class="eyebrow">Un accès unique</p>
+        <p class="kicker">Un accès unique</p>
         <h1>Votre espace s’ouvre automatiquement.</h1>
         <p class="lead">Un client rejoint la carte, ses réservations et ses commandes. L’administrateur est dirigé vers la gestion du restaurant.</p>
         <ul class="checklist">

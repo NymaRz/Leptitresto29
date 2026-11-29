@@ -13,25 +13,27 @@ function cartel(e, n) {
 export function render() {
   const list = items();
   const total = list.length;
-  return `<main class="expo">
-    <section class="wrap expo__head">
-      <p class="eyebrow">L’exposition</p>
-      <h1>Les burgers de la semaine, <em>en galerie.</em></h1>
+  return `<main class="expo expo--museum">
+    <div class="expo__spot" aria-hidden="true"></div>
+    <section class="wrap expo__head" data-reveal>
+      <p class="kicker">L’exposition</p>
+      <h1 class="display">Les burgers de la semaine, <em>en galerie.</em></h1>
+      <div class="ornament ornament--left" aria-hidden="true"><span></span><i>✦</i><span></span></div>
       <p class="lead">Chaque semaine, une nouvelle recette sort de la cuisine. Voici celles qui sont déjà passées à la carte du P’tit Resto.</p>
       <p class="expo__count">${total} burger${total > 1 ? 's' : ''} exposé${total > 1 ? 's' : ''}</p>
     </section>
     ${total || state.user?.role === 'admin' ? `<section class="wrap expo__grid" aria-label="Galerie des burgers de la semaine">
       ${state.user?.role === 'admin' ? '<div class="expo__add photo-only" data-photo-slot="exhibit:new" data-photo-label="Ajouter un burger à l’exposition"><p>Nouveau burger à exposer</p></div>' : ''}
-      ${list.map((e, i) => `<figure class="expo__item" data-photo-slot="exhibit:${e.id}" data-photo-label="Remplacer">
+      ${list.map((e, i) => `<figure class="expo__item" data-reveal data-photo-slot="exhibit:${e.id}" data-photo-label="Remplacer">
         <button type="button" class="expo__open" data-open="${i}" aria-label="Agrandir : ${esc(label(e))}"><img src="${esc(safeImage(e.image))}" alt="${esc(label(e))}" loading="${i < 6 ? 'eager' : 'lazy'}"></button>
         <figcaption class="cartel">${cartel(e, total - i)}</figcaption>
       </figure>`).join('')}
     </section>` : '<p class="wrap muted">L’exposition ouvre bientôt.</p>'}
     <section class="wrap expo__cta">
-      <div><p class="eyebrow">Cette semaine</p><h2>Le prochain burger vous attend.</h2></div>
+      <div><p class="kicker">Cette semaine</p><h2 class="display-2">Le prochain burger <em>vous attend.</em></h2></div>
       <div class="hero__cta">
-        ${state.services.clickCollect.enabled ? `<a class="btn btn--ink btn--lg" href="/#commander">${icon('bag')}Commander à emporter</a>` : ''}
-        <a class="btn btn--outline btn--lg" href="/#carte">${icon('book')}Voir la carte</a>
+        ${state.services.clickCollect.enabled ? `<a class="btn btn--gold btn--lg" href="/#commander">${icon('bag')}Commander à emporter</a>` : ''}
+        <a class="btn btn--line btn--lg" href="/#carte">${icon('book')}Voir la carte</a>
       </div>
     </section>
     <dialog class="lightbox" aria-label="Photo agrandie">

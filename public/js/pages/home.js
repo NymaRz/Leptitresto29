@@ -58,6 +58,34 @@ function todayHours() {
   return `Midi ${hourLabel(hours.lunchStartMinutes)}–${hourLabel(hours.lunchEndMinutes)} · Soir ${hourLabel(hours.dinnerStartMinutes)}–${hourLabel(hours.dinnerEndMinutes)}`;
 }
 
+// ---------- Éléments de mise en page ----------
+
+// Titre de section : surtitre, titre (dernier segment en italique doré), filet orné, texte.
+function sectionTitle(kicker, title, text, { center = true, accent = null } = {}) {
+  const t = accent ? `${esc(title)} <em>${esc(accent)}</em>` : esc(title);
+  return `<header class="section-title${center ? ' section-title--center' : ''}" data-reveal>
+    <p class="kicker">${esc(kicker)}</p>
+    <h2 class="display-2">${t}</h2>
+    <div class="ornament" aria-hidden="true"><span></span><i>✦</i><span></span></div>
+    ${text ? `<p class="section-title__text">${esc(text)}</p>` : ''}
+  </header>`;
+}
+
+function stamp() {
+  const town = (state.content.town || '').toUpperCase();
+  return `<div class="stamp" aria-hidden="true">
+    <svg viewBox="0 0 200 200"><defs><path id="stamp-path" d="M100,100 m-76,0 a76,76 0 1,1 152,0 a76,76 0 1,1 -152,0"/></defs>
+      <text><textPath href="#stamp-path" textLength="470">BURGERS MAISON ✦ ${esc(town)} ✦ DEPUIS 2015 ✦</textPath></text></svg>
+    <img src="/brand/logo-rond.webp" alt="" width="84" height="84">
+  </div>`;
+}
+
+const MARQUEE = ['Burgers maison', 'Pain bio', 'Frites maison', 'Producteurs locaux', 'Sur place', 'À emporter', 'Pays fouesnantais'];
+function marquee() {
+  const run = MARQUEE.map((w) => `<span>${esc(w)}</span><i>✦</i>`).join('');
+  return `<div class="marquee" aria-hidden="true"><div class="marquee__track">${run}${run}${run}</div></div>`;
+}
+
 // ---------- À la une ----------
 
 function accentTitle(title) {
@@ -82,7 +110,7 @@ function carouselHtml() {
     ${addZone}
     ${slides.map((s, i) => `<figure class="carousel__slide${i === carouselIndex ? ' is-active' : ''}" aria-hidden="${i !== carouselIndex}" data-photo-slot="slide:${s.id}" data-photo-label="Remplacer ce burger">
       <img src="${esc(safeImage(s.image))}" alt="${esc(s.title)}" ${i ? 'loading="lazy"' : 'fetchpriority="high"'}>
-      <figcaption><span class="chip chip--mustard">Burger de la semaine</span><strong>${esc(s.title)}</strong></figcaption>
+      <figcaption><span class="kicker">Burger de la semaine</span><strong>${esc(s.title)}</strong></figcaption>
     </figure>`).join('')}
     ${slides.length > 1 ? `<div class="carousel__nav">
       <button type="button" class="round-btn" data-carousel="prev" aria-label="Photo précédente">${icon('left')}</button>
@@ -97,33 +125,36 @@ function hero() {
   const s = state.services;
   const status = openStatus();
   const mapUrl = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(`${c.restaurantName} ${c.address}`);
-  return `<section class="hero" id="top">
-    <div class="wrap hero__grid">
-      <div class="hero__head">
-        <p class="eyebrow">${esc(c.heroEyebrow)}</p>
-        <h1 class="hero__title">${accentTitle(c.heroTitle)}</h1>
-      </div>
-      <div class="hero__media">${carouselHtml()}</div>
-      <div class="hero__body">
-        <p class="lead">${esc(c.heroText)}</p>
-        <div class="hero__cta">
+  return `<section class="hero2" id="top">
+    <div class="hero2__glow" aria-hidden="true"></div>
+    <div class="wrap hero2__grid">
+      <div class="hero2__copy">
+        <p class="kicker" data-reveal>${esc(c.heroEyebrow)}</p>
+        <h1 class="display" data-reveal>${accentTitle(c.heroTitle)}</h1>
+        <p class="hero2__lead" data-reveal>${esc(c.heroText)}</p>
+        <div class="hero2__cta" data-reveal>
           ${s.clickCollect.enabled
-            ? `<a class="btn btn--ink btn--lg" href="#commander">${icon('bag')}Commander à emporter</a>`
-            : `<a class="btn btn--ink btn--lg" href="#carte">${icon('book')}Découvrir la carte</a>`}
-          ${s.reservations.enabled ? `<a class="btn btn--outline btn--lg" href="#reserver">${icon('calendar')}Réserver une table</a>` : ''}
+            ? `<a class="btn btn--gold btn--lg" href="#commander">${icon('bag')}Commander à emporter</a>`
+            : `<a class="btn btn--gold btn--lg" href="#carte">${icon('book')}Découvrir la carte</a>`}
+          ${s.reservations.enabled ? `<a class="btn btn--line btn--lg" href="#reserver">${icon('calendar')}Réserver une table</a>` : ''}
         </div>
-        <p class="status-pill${status.open ? ' is-open' : ''}"><span class="dot" aria-hidden="true"></span>${esc(status.text)}</p>
+        <p class="status-pill status-pill--dark${status.open ? ' is-open' : ''}" data-reveal><span class="dot" aria-hidden="true"></span>${esc(status.text)}</p>
+      </div>
+      <div class="hero2__visual" data-reveal>
+        <div class="arch"><div class="arch__inner">${carouselHtml()}</div></div>
+        ${stamp()}
       </div>
     </div>
     <div class="wrap">
-      <dl class="infobar">
+      <dl class="infobar2" data-reveal>
         <div><dt>${icon('clock', 18)}Aujourd’hui</dt><dd>${esc(todayHours())}</dd></div>
         <div><dt>${icon('calendar', 18)}Horaires</dt><dd>${esc(c.openingHours)}</dd></div>
         <div><dt>${icon('pin', 18)}Adresse</dt><dd><a href="${esc(mapUrl)}" target="_blank" rel="noopener">${esc(c.address)}</a></dd></div>
-        <div><dt>${icon('phone', 18)}Réserver ou commander</dt><dd><a class="infobar__phone" href="${telHref()}">${esc(c.phone)}</a></dd></div>
+        <div><dt>${icon('phone', 18)}Réserver ou commander</dt><dd><a class="infobar2__phone" href="${telHref()}">${esc(c.phone)}</a></dd></div>
       </dl>
     </div>
-  </section>`;
+  </section>
+  ${marquee()}`;
 }
 
 // ---------- La carte ----------
@@ -134,7 +165,7 @@ function gourmandNote() {
 }
 
 function menuPanel(group) {
-  return `<header class="board__head"><p class="eyebrow">${esc(group.eyebrow)}</p><h3>${esc(group.title)}</h3></header>
+  return `<header class="menu-card__head"><p class="kicker">${esc(group.eyebrow)}</p><h3>${esc(group.title)}</h3><div class="ornament ornament--small" aria-hidden="true"><span></span><i>✦</i><span></span></div></header>
     <div class="dishes">${group.products.map((p) => `<article class="dish${p.image ? ' dish--photo' : ''}">
       ${p.image || isAdmin() ? `<div class="dish__photo${p.image ? '' : ' photo-only'}" data-photo-slot="product:${p.id}" data-photo-label="${p.image ? 'Changer' : 'Ajouter une photo'}" ${p.image ? 'data-photo-removable="1"' : ''}>${p.image ? `<img src="${esc(safeImage(p.image))}" alt="${esc(p.name)}" loading="lazy">` : icon('image', 22)}</div>` : ''}
       <div class="dish__line"><h4>${esc(p.name)}${group.gourmand ? '<sup aria-label="Option Gourmand disponible">*</sup>' : ''}</h4><span class="dish__leader" aria-hidden="true"></span><span class="dish__price">${money(p.priceCents)}</span></div>
@@ -151,14 +182,11 @@ function carte() {
   const groups = menuGroups();
   if (!groups.length) return '';
   if (!groups.some((g) => g.id === menuGroup)) menuGroup = groups[0].id;
-  return `<section class="section section--paper" id="carte">
+  return `<section class="section section--paper carte2" id="carte">
     <div class="wrap">
-      <header class="section-head">
-        <img class="section-head__mark" src="/brand/logo-burger.webp" alt="" width="84" height="64">
-        <div><p class="eyebrow">La carte</p><h2>La vraie carte du P’tit Resto.</h2><p>Choisissez une famille pour explorer la carte, sans faire défiler une liste interminable.</p></div>
-      </header>
+      ${sectionTitle('La carte', 'La vraie carte du', 'Choisissez une famille pour explorer la carte, sans faire défiler une liste interminable.', { accent: 'P’tit Resto.' })}
       ${tabs(groups, menuGroup, 'data-menu-tab', 'Familles de la carte')}
-      <div class="board" id="menu-panel" role="tabpanel">${menuPanel(groups.find((g) => g.id === menuGroup))}</div>
+      <div class="menu-card" id="menu-panel" role="tabpanel" data-reveal>${menuPanel(groups.find((g) => g.id === menuGroup))}</div>
     </div>
   </section>`;
 }
@@ -276,22 +304,22 @@ function picks(group) {
 function closedCard(id, tone, iconName, eyebrow, title, message) {
   return `<section class="section ${tone}" id="${id}"><div class="wrap"><div class="closed-card">
     <span class="closed-card__icon">${icon(iconName, 28)}</span>
-    <div><p class="eyebrow">${esc(eyebrow)}</p><h2>${esc(title)}</h2><p>${esc(message)} Vous pouvez toujours nous appeler au <a href="${telHref()}">${esc(state.content.phone)}</a>.</p></div>
+    <div><p class="kicker">${esc(eyebrow)}</p><h2 class="display-2">${esc(title)}</h2><p>${esc(message)} Vous pouvez toujours nous appeler au <a href="${telHref()}">${esc(state.content.phone)}</a>.</p></div>
   </div></div></section>`;
 }
 
 function commander() {
   const cc = state.services.clickCollect;
-  if (!cc.enabled) return closedCard('commander', 'section--mustard', 'bag', 'Click & collect', 'Le click & collect fait une pause.', cc.message || 'Les commandes à emporter en ligne sont momentanément fermées.');
+  if (!cc.enabled) return closedCard('commander', 'section--noir', 'bag', 'Click & collect', 'Le click & collect fait une pause.', cc.message || 'Les commandes à emporter en ligne sont momentanément fermées.');
   const groups = menuGroups();
   if (!groups.some((g) => g.id === order.group)) order.group = groups[0]?.id;
   const group = groups.find((g) => g.id === order.group);
-  return `<section class="section section--mustard" id="commander">
+  return `<section class="section section--noir commande2" id="commander">
     <div class="wrap">
-      <header class="section-head section-head--center"><div><p class="eyebrow">Click & collect</p><h2>Composez votre commande, réglez au retrait.</h2><p>Aucun paiement en ligne. La commande est transmise au restaurant dès la validation du créneau.</p></div></header>
+      ${sectionTitle('Click & collect', 'Composez votre commande,', 'Aucun paiement en ligne. La commande est transmise au restaurant dès la validation du créneau.', { accent: 'réglez au retrait.' })}
       ${gate('order')}
       <div class="order">
-        <div class="order__catalog card">
+        <div class="order__catalog" data-reveal>
           ${tabs(groups, order.group, 'data-order-tab', 'Gammes de produits')}
           <ul class="picks" id="order-picks">${group ? picks(group) : ''}</ul>
           <div id="order-note">${group?.gourmand ? gourmandNote() : ''}</div>
@@ -378,12 +406,14 @@ async function submitOrder(form) {
 
 function reserver() {
   const r = state.services.reservations;
-  if (!r.enabled) return closedCard('reserver', 'section--ink', 'calendar', 'Réservation sur place', 'Les réservations en ligne sont en pause.', r.message || 'La réservation en ligne est momentanément fermée.');
-  return `<section class="section section--ink" id="reserver">
+  if (!r.enabled) return closedCard('reserver', 'section--beige', 'calendar', 'Réservation sur place', 'Les réservations en ligne sont en pause.', r.message || 'La réservation en ligne est momentanément fermée.');
+  return `<section class="section section--beige reserver2" id="reserver">
+    <div class="deco-fans" aria-hidden="true"></div>
     <div class="wrap booking">
-      <div class="booking__intro">
-        <p class="eyebrow">Réservation sur place</p>
-        <h2>Une table, un créneau clair.</h2>
+      <div class="booking__intro" data-reveal>
+        <p class="kicker">Réservation sur place</p>
+        <h2 class="display-2">Une table, <em>un créneau clair.</em></h2>
+        <div class="ornament ornament--left" aria-hidden="true"><span></span><i>✦</i><span></span></div>
         <p>Les créneaux sont réglés par le restaurant : un créneau complet devient immédiatement indisponible.</p>
         <ul class="checklist">
           <li>${icon('check')}Jusqu’à ${r.maxGuests} personnes par réservation</li>
@@ -439,22 +469,24 @@ async function submitBooking(form) {
 
 function resto() {
   const c = state.content;
-  return `<section class="section section--cream resto" id="resto">
+  return `<section class="section section--paper resto resto2" id="resto">
     <div class="wrap resto__grid">
-      <div class="resto__media">
+      <div class="resto__media" data-reveal>
         <figure class="resto__facade" data-photo-slot="site:restoMain" data-photo-label="Remplacer la photo"><img src="${esc(safeImage(state.photos.restoMain) || '/photos/terrasse.webp')}" alt="Le P’tit Resto 29 à Fouesnant" width="1600" height="900" loading="lazy">
           <figcaption><span>Bienvenue chez nous</span><strong>${esc(c.address)}</strong></figcaption></figure>
         <figure class="resto__kitchen" data-photo-slot="site:restoInset" data-photo-label="Remplacer"><img src="${esc(safeImage(state.photos.restoInset) || '/photos/burger-oignons.webp')}" alt="Un burger maison du P’tit Resto 29" width="956" height="538" loading="lazy"></figure>
       </div>
-      <div class="resto__story">
-        <p class="eyebrow">Le resto · depuis 2015</p>
-        <h2>Une maison de burgers, au cœur de ${esc(c.town)}.</h2>
+      <div class="resto__story" data-reveal>
+        <p class="kicker">Le resto · depuis 2015</p>
+        <h2 class="display-2">Une maison de burgers, <em>au cœur de ${esc(c.town)}.</em></h2>
+        <div class="ornament ornament--left" aria-hidden="true"><span></span><i>✦</i><span></span></div>
         <p class="lead">Ici, on cuisine des burgers et des frites maison avec des produits frais, choisis auprès de producteurs et d’éleveurs locaux.</p>
         <p>Sur place, l’ambiance est simple et conviviale : une table où l’on vient partager un bon moment, en famille ou entre amis. À emporter, la même cuisine généreuse vous accompagne à la maison, au bureau ou pour profiter du pays fouesnantais.</p>
+        <p class="resto__since" aria-hidden="true">2015</p>
         <ul class="values">
-          <li><span>01</span><strong>Fait maison</strong><p>Burgers et frites préparés avec soin.</p></li>
-          <li><span>02</span><strong>Produits frais</strong><p>Une cuisine franche, locale et gourmande.</p></li>
-          <li><span>03</span><strong>Sur place ou à emporter</strong><p>Le même goût, selon votre envie.</p></li>
+          <li>${icon('burger', 26)}<strong>Fait maison</strong><p>Burgers et frites préparés avec soin.</p></li>
+          <li>${icon('star', 26)}<strong>Produits frais</strong><p>Une cuisine franche, locale et gourmande.</p></li>
+          <li>${icon('bag', 26)}<strong>Sur place ou à emporter</strong><p>Le même goût, selon votre envie.</p></li>
         </ul>
       </div>
     </div>
@@ -466,11 +498,11 @@ function resto() {
 function expoTeaser() {
   const list = state.exhibits.filter((e) => safeImage(e.image)).slice(0, 4);
   if (!list.length) return '';
-  return `<section class="section section--paper expo-teaser" id="exposition">
+  return `<section class="section section--noir expo-teaser gallery-wall" id="exposition">
     <div class="wrap">
-      <header class="section-head"><div><p class="eyebrow">L’exposition</p><h2>Les burgers de la semaine passés.</h2><p>Une nouvelle recette chaque semaine : retrouvez toutes celles qui sont déjà sorties de la cuisine.</p></div></header>
-      <div class="expo-teaser__grid">${list.map((e) => `<a href="/exposition" class="expo-teaser__item"><img src="${esc(safeImage(e.image))}" alt="${esc(e.title || 'Burger de la semaine')}" loading="lazy"><span>${esc(e.title || 'Burger de la semaine')}</span></a>`).join('')}</div>
-      <a class="btn btn--ink btn--lg" href="/exposition">${icon('image')}Voir toute l’exposition (${state.exhibits.length})</a>
+      ${sectionTitle('L’exposition', 'Les burgers de la semaine', 'Une nouvelle recette chaque semaine : voici celles qui sont déjà sorties de la cuisine.', { accent: 'passés.' })}
+      <div class="expo-teaser__grid">${list.map((e, i) => `<a href="/exposition" class="frame" data-reveal style="--i:${i}"><span class="frame__inner"><img src="${esc(safeImage(e.image))}" alt="${esc(e.title || 'Burger de la semaine')}" loading="lazy"></span><span class="frame__label">${esc(e.title || 'Burger de la semaine')}</span></a>`).join('')}</div>
+      <div class="center"><a class="btn btn--line btn--lg" href="/exposition">${icon('image')}Visiter l’exposition (${state.exhibits.length})</a></div>
     </div>
   </section>`;
 }
