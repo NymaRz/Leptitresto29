@@ -1,0 +1,452 @@
+// Back-office du restaurant.
+
+import { $, $$, esc, money, parisNow, addDays, weekdayOf, DAY_SHORT, dateLong, dateShort, dateFull, clock, toMinutes, statusBadge, STATUS, icon, toast, ask, busy, safeImage } from '../util.js';
+import { api } from '../api.js';
+import { state, loadPublic } from '../store.js';
+
+const SECTIONS = [
+  { id: '', label: 'Tableau de bord', icon: 'home' },
+  { id: 'clients', label: 'Clients', icon: 'users' },
+  { id: 'creneaux', label: 'Services & créneaux', icon: 'sliders' },
+  { id: 'caisse', label: 'Caisse L’Addition', icon: 'plug' },
+  { id: 'carte', label: 'Carte', icon: 'burger' },
+  { id: 'contenu', label: 'Contenu du site', icon: 'text' },
+  { id: 'carrousel', label: 'Carrousel', icon: 'image' },
+];
+const CATEGORY_LABELS = { BURGER: 'Burgers, plats & formules', ACCOMPAGNEMENT: 'Accompagnements & p’tits plus', BOISSON: 'Boissons', DESSERT: 'Desserts' };
+const BLOCK_LABELS = { all: 'Réservations et click & collect', reservation: 'Réservations seulement', pickup: 'Click & collect seulement' };
+
+const data = { section: '', period: 'day', date: parisNow().date, overview: null, products: [], blocks: [], caisse: null, editing: null };
+
+const isAdmin = () => state.user?.role === 'admin';
+
+export async function load(path) {
+  data.section = path.split('/')[2] || '';
+  if (!SECTIONS.some((s) => s.id === data.section)) data.section = '';
+  if (!isAdmin()) return;
+  const tasks = [api(`/api/admin/overview?period=${data.period}&date=${data.date}`).then((r) => { data.overview = r; })];
+  if (data.section === 'carte') tasks.push(api('/api/admin/products').then((r) => { data.products = r.products; }));
+  if (data.section === 'creneaux') tasks.push(api('/api/admin/blocks').then((r) => { data.blocks = r.blocks; }));
+  if (data.section === 'caisse') tasks.push(api('/api/admin/caisse').then((r) => { data.caisse = r; }));
+  if (data.section === 'contenu' || data.section === 'carrousel') tasks.push(loadPublic());
+  await Promise.all(tasks);
+}
+
+// ---------- Éléments communs ----------
+
+function head(eyebrow, title, text) {
+  return `<header class="admin-head"><p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${text ? `<p>${esc(text)}</p>` : ''}</header>`;
+}
+
+function serviceSwitch(key, title, on, detailOn, detailOff) {
+  return `<label class="switch-card${on ? ' is-on' : ''}">
+    <input type="checkbox" role="switch" data-service="${key}" ${on ? 'checked' : ''}>
+    <span class="switch" aria-hidden="true"></span>
+    <span><strong>${esc(title)}</strong><small>${esc(on ? detailOn : detailOff)}</small></span>
+  </label>`;
+}
+
+function statusSelect(kind, record) {
+  if (['COLLECTED', 'CANCELLED', 'COMPLETED'].includes(record.status)) return '';
+  const options = kind === 'orders' ? ['TO_PREPARE', 'PREPARING', 'READY', 'COLLECTED', 'CANCELLED'] : ['PENDING', 'CONFIRMED', 'COMPLETED', 'CANCELLED'];
+  return `<select class="select select--sm" data-status-kind="${kind}" data-status-id="${record.id}" aria-label="Changer le statut">
+    ${options.map((v) => `<option value="${v}" ${record.status === v ? 'selected' : ''}>${esc(STATUS[v][0])}</option>`).join('')}
+  </select>`;
+}
+
+const pendingCount = () => (data.overview?.customers || []).filter((c) => !c.verified).length;
+
+// ---------- Tableau de bord ----------
+
+function dashboard() {
+  const o = data.overview;
+  const settings = o.settings;
+  const titles = { day: 'La journée', week: 'La semaine', month: 'Le mois' };
+  const lastDay = addDays(o.end, -1);
+  const range = data.period === 'day' ? dateFull(o.start) : `Du ${dateShort(o.start)} au ${dateShort(lastDay)}`;
+  const live = (list) => list.filter((x) => x.status !== 'CANCELLED');
+  const covers = live(o.reservations).reduce((s, r) => s + r.guests, 0);
+  const revenue = live(o.orders).reduce((s, x) => s + x.subtotalCents, 0);
+  const when = (x) => `<div class="row__time">${esc(x.time.replace(':', 'h'))}${data.period === 'day' ? '' : `<small>${esc(DAY_SHORT[weekdayOf(x.date)])} ${Number(x.date.slice(8))}</small>`}</div>`;
+  return `${head('Gestion du restaurant', `${titles[data.period]} en un coup d’œil.`, 'Réservations sur place, retraits et services en ligne, au même endroit.')}
+    <section class="services-bar" aria-label="Services en ligne">
+      ${serviceSwitch('clickCollectEnabled', 'Click & collect', settings.clickCollectEnabled, 'Ouvert aux commandes sur le site', 'Fermé sur le site')}
+      ${serviceSwitch('reservationsEnabled', 'Réservations en ligne', settings.reservationsEnabled, 'Ouvertes sur le site', 'Fermées sur le site')}
+    </section>
+    <div class="toolbar">
+      <div class="segmented" role="group" aria-label="Période">${[['day', 'Journée'], ['week', 'Semaine'], ['month', 'Mois']].map(([v, l]) => `<button type="button" data-period="${v}" aria-pressed="${data.period === v}">${l}</button>`).join('')}</div>
+      <strong class="toolbar__range">${esc(range)}</strong>
+      <label class="field field--inline"><span>Date</span><input type="date" id="admin-date" value="${esc(data.date)}"></label>
+    </div>
+    <section class="kpis">
+      <article><span>Réservations</span><strong>${live(o.reservations).length}</strong><small>${covers} couvert${covers > 1 ? 's' : ''}</small></article>
+      <article><span>Retraits</span><strong>${live(o.orders).length}</strong><small>${money(revenue)} à encaisser</small></article>
+      <article><span>Clients à valider</span><strong>${pendingCount()}</strong><small>${pendingCount() ? '<a href="/admin/clients">Valider maintenant</a>' : 'Tout est à jour'}</small></article>
+    </section>
+    <div class="admin-cols">
+      <section class="card">
+        <header class="card__head"><p class="eyebrow">Sur place</p><h2>Réservations</h2></header>
+        ${o.reservations.length ? `<ul class="rows">${o.reservations.map((r) => `<li class="row${r.status === 'CANCELLED' ? ' is-off' : ''}">
+          ${when(r)}
+          <div class="row__body"><strong>${esc(r.name)} · ${r.guests} pers.</strong><span><a href="tel:${esc(r.phone.replace(/[^\d+]/g, ''))}">${esc(r.phone)}</a> · ${esc(r.email)}</span>${r.note ? `<p>${esc(r.note)}</p>` : ''}</div>
+          <div class="row__side">${statusBadge(r.status)}${statusSelect('reservations', r)}</div>
+        </li>`).join('')}</ul>` : '<p class="muted">Aucune réservation sur cette période.</p>'}
+      </section>
+      <section class="card">
+        <header class="card__head"><p class="eyebrow">Click & collect</p><h2>Commandes à retirer</h2></header>
+        ${o.orders.length ? `<ul class="rows">${o.orders.map((x) => `<li class="row${x.status === 'CANCELLED' ? ' is-off' : ''}">
+          ${when(x)}
+          <div class="row__body"><strong>${esc(x.name)} · ${money(x.subtotalCents)}</strong><span><a href="tel:${esc(x.phone.replace(/[^\d+]/g, ''))}">${esc(x.phone)}</a> · ${esc(x.email)}</span>
+            <p class="row__items">${x.items.map((i) => `${i.quantity} × ${esc(i.productName)}`).join('<br>')}</p>${x.note ? `<p><em>« ${esc(x.note)} »</em></p>` : ''}</div>
+          <div class="row__side">${statusBadge(x.status)}${statusSelect('orders', x)}</div>
+        </li>`).join('')}</ul>` : '<p class="muted">Aucune commande sur cette période.</p>'}
+      </section>
+    </div>`;
+}
+
+// ---------- Clients ----------
+
+function clients() {
+  const list = data.overview.customers;
+  return `${head('Comptes clients', 'Validation des clients.', 'Un clic débloque ou rebloque les réservations et commandes d’un client.')}
+    <div class="toolbar"><label class="field field--inline field--grow"><span>${icon('users', 18)}</span><input type="search" id="client-filter" placeholder="Rechercher un nom, un e-mail, un téléphone" aria-label="Rechercher un client"></label>
+      <strong class="toolbar__range">${list.length} compte${list.length > 1 ? 's' : ''} · ${pendingCount()} à valider</strong></div>
+    <section class="card">
+      ${list.length ? `<ul class="rows" id="client-rows">${list.map((c) => `<li class="row" data-search="${esc(`${c.name} ${c.email} ${c.phone}`.toLowerCase())}">
+        <div class="row__avatar" aria-hidden="true">${esc(c.name.trim().charAt(0).toUpperCase())}</div>
+        <div class="row__body"><strong>${esc(c.name)}</strong><span>${esc(c.email)} · <a href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a></span></div>
+        <div class="row__side">${c.verified ? '<span class="badge badge--ok">Validé</span>' : '<span class="badge badge--wait">À valider</span>'}
+          <button type="button" class="btn btn--sm ${c.verified ? 'btn--ghost' : 'btn--ink'}" data-customer="${c.id}" data-verified="${!c.verified}">${c.verified ? 'Retirer la validation' : 'Valider'}</button></div>
+      </li>`).join('')}</ul>` : '<p class="muted">Aucun compte client pour le moment.</p>'}
+    </section>`;
+}
+
+// ---------- Services & créneaux ----------
+
+function slotTimes(s) {
+  const out = [];
+  for (const [a, b] of [[s.lunchStartMinutes, s.lunchEndMinutes], [s.dinnerStartMinutes, s.dinnerEndMinutes]]) for (let t = a; t < b; t += s.slotIntervalMinutes) out.push(clock(t));
+  return out;
+}
+
+function creneaux() {
+  const s = data.overview.settings;
+  const today = parisNow().date;
+  const serviceForm = (id, key, msgKey, title, text) => `<form class="card stack" id="${id}">
+    <header class="card__head"><h2>${esc(title)}</h2><p>${esc(text)}</p></header>
+    ${serviceSwitch(key, s[key] ? 'Ouvert sur le site' : 'Fermé sur le site', s[key], 'Les clients peuvent passer par le site.', 'Le site affiche le message ci-dessous.')}
+    <label class="field"><span>Message affiché quand le service est fermé</span><textarea name="${msgKey}" maxlength="200" rows="2" placeholder="Ex. Pause hivernale, retour le 3 mars.">${esc(s[msgKey] || '')}</textarea></label>
+    <button class="btn btn--ink btn--sm">Enregistrer le message</button>
+  </form>`;
+  return `${head('Services & créneaux', 'Vos services en ligne.', 'Ouvrez ou fermez le click & collect et la réservation, réglez les créneaux et les fermetures exceptionnelles.')}
+    <div class="admin-cols">
+      ${serviceForm('cc-form', 'clickCollectEnabled', 'clickCollectMessage', 'Click & collect', 'Commandes à emporter, payées au retrait.')}
+      ${serviceForm('res-form', 'reservationsEnabled', 'reservationsMessage', 'Réservations en ligne', 'Tables réservées depuis le site.')}
+    </div>
+    <form class="card" id="settings-form">
+      <header class="card__head"><h2>Horaires et capacités</h2><p>Les limites s’appliquent immédiatement aux futurs créneaux.</p></header>
+      <div class="form-grid">
+        <label class="field"><span>Intervalle entre créneaux</span><select class="select" name="slotIntervalMinutes">${[5, 10, 15, 20, 30].map((v) => `<option value="${v}" ${s.slotIntervalMinutes === v ? 'selected' : ''}>${v} minutes</option>`).join('')}</select></label>
+        <label class="field"><span>Réservations par créneau</span><input name="reservationCapacity" type="number" min="1" max="30" required value="${s.reservationCapacity}"></label>
+        <label class="field"><span>Retraits par créneau</span><input name="pickupCapacity" type="number" min="1" max="80" required value="${s.pickupCapacity}"></label>
+        <label class="field"><span>Midi : début</span><input name="lunchStartMinutes" type="time" required value="${clock(s.lunchStartMinutes)}"></label>
+        <label class="field"><span>Midi : fin</span><input name="lunchEndMinutes" type="time" required value="${clock(s.lunchEndMinutes)}"></label>
+        <label class="field"><span>Soir : début</span><input name="dinnerStartMinutes" type="time" required value="${clock(s.dinnerStartMinutes)}"></label>
+        <label class="field"><span>Soir : fin</span><input name="dinnerEndMinutes" type="time" required value="${clock(s.dinnerEndMinutes)}"></label>
+      </div>
+      <fieldset class="field"><legend>Jours d’ouverture</legend><div class="check-row">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label class="check-pill"><input type="checkbox" name="weekdays" value="${d}" ${s.openWeekdays.includes(d) ? 'checked' : ''}><span>${DAY_SHORT[d]}</span></label>`).join('')}</div></fieldset>
+      <button class="btn btn--ink">Enregistrer les créneaux</button>
+    </form>
+    <section class="card">
+      <header class="card__head"><h2>Fermetures exceptionnelles</h2><p>Fermez une journée entière ou un seul créneau, pour la réservation, le click & collect ou les deux.</p></header>
+      <form id="block-form" class="form-grid">
+        <label class="field"><span>Date</span><input name="date" type="date" required min="${today}" max="${addDays(today, 365)}"></label>
+        <label class="field"><span>Créneau</span><select class="select" name="time"><option value="">Toute la journée</option>${slotTimes(s).map((t) => `<option value="${t}">${t.replace(':', 'h')}</option>`).join('')}</select></label>
+        <label class="field"><span>Concerne</span><select class="select" name="kind">${Object.entries(BLOCK_LABELS).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>
+        <label class="field"><span>Motif <small>(affiché aux clients pour une journée entière)</small></span><input name="reason" maxlength="120" placeholder="Ex. Congés, privatisation"></label>
+        <button class="btn btn--ink form-grid__submit">Ajouter la fermeture</button>
+      </form>
+      ${data.blocks.length ? `<ul class="rows">${data.blocks.map((b) => `<li class="row">
+        <div class="row__time">${b.time ? esc(b.time.replace(':', 'h')) : icon('calendar')}</div>
+        <div class="row__body"><strong>${esc(dateFull(b.date))}${b.time ? '' : ' · toute la journée'}</strong><span>${esc(BLOCK_LABELS[b.kind])}${b.reason ? ` · ${esc(b.reason)}` : ''}</span></div>
+        <div class="row__side"><button type="button" class="btn btn--sm btn--ghost" data-delete-block="${b.id}">${icon('trash', 16)}Rouvrir</button></div>
+      </li>`).join('')}</ul>` : '<p class="muted">Aucune fermeture programmée.</p>'}
+    </section>`;
+}
+
+// ---------- Caisse L'Addition ----------
+
+function caisse() {
+  const c = data.caisse;
+  const cfg = c.config;
+  const endpoint = `${location.origin}/api/caisse/v1/creneaux`;
+  const example = JSON.stringify({ date: addDays(parisNow().date, 1), slots: [{ time: '19:30', reservations: 5, couverts: 18 }, { time: '20:00', reservations: 2, couverts: 6 }] }, null, 2);
+  return `${head('Connecteur caisse', 'Caisse L’Addition.', 'Quand la caisse signale beaucoup de réservations sur un créneau, ce créneau se ferme automatiquement sur le site.')}
+    <section class="kpis">
+      <article><span>Jeton d’accès</span><strong class="${c.tokenConfigured ? 'is-ok' : 'is-wait'}">${c.tokenConfigured ? 'Configuré' : 'À configurer'}</strong><small>${c.tokenConfigured ? 'La caisse peut envoyer ses créneaux.' : 'Voir « Brancher L’Addition » ci-dessous.'}</small></article>
+      <article><span>Dernier envoi de la caisse</span><strong>${c.lastSync ? esc(new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Paris' }).format(new Date(c.lastSync.at))) : '—'}</strong><small>${c.lastSync ? `${c.lastSync.slots} créneau${c.lastSync.slots > 1 ? 'x' : ''} pour le ${esc(dateShort(c.lastSync.date))}` : 'Aucun envoi reçu pour l’instant.'}</small></article>
+      <article><span>Fermeture automatique</span><strong class="${cfg.enabled ? 'is-ok' : ''}">${cfg.enabled ? 'Active' : 'Inactive'}</strong><small>${cfg.enabled ? `Dès ${cfg.reservationThreshold || '—'} résas${cfg.coversThreshold ? ` ou ${cfg.coversThreshold} couverts` : ''}` : 'Les données de la caisse sont ignorées.'}</small></article>
+    </section>
+    <div class="admin-cols">
+      <form class="card stack" id="caisse-form">
+        <header class="card__head"><h2>Règles de fermeture</h2><p>Un créneau du site se ferme dès qu’un des seuils est atteint dans la caisse.</p></header>
+        <label class="switch-card${cfg.enabled ? ' is-on' : ''}"><input type="checkbox" role="switch" name="enabled" ${cfg.enabled ? 'checked' : ''}><span class="switch" aria-hidden="true"></span><span><strong>Fermeture automatique</strong><small>Utiliser le remplissage envoyé par la caisse</small></span></label>
+        <div class="form-grid">
+          <label class="field"><span>À partir de … réservations en caisse</span><input name="reservationThreshold" type="number" min="0" max="500" value="${cfg.reservationThreshold}"></label>
+          <label class="field"><span>ou de … couverts <small>(0 = ignorer)</small></span><input name="coversThreshold" type="number" min="0" max="2000" value="${cfg.coversThreshold}"></label>
+        </div>
+        <div class="check-row">
+          <label class="check-pill"><input type="checkbox" name="blockReservations" ${cfg.blockReservations ? 'checked' : ''}><span>Fermer la réservation en ligne</span></label>
+          <label class="check-pill"><input type="checkbox" name="blockPickup" ${cfg.blockPickup ? 'checked' : ''}><span>Fermer aussi le click & collect</span></label>
+        </div>
+        <button class="btn btn--ink btn--sm">Enregistrer les règles</button>
+      </form>
+      <section class="card">
+        <header class="card__head"><h2>Remplissage reçu</h2><p>Les 14 prochains jours, tels que la caisse les a transmis.</p></header>
+        ${c.days.length ? c.days.map((d) => `<h3 class="subhead">${esc(dateLong(d.date))}</h3>
+          <table class="table"><thead><tr><th>Créneau</th><th>Résas caisse</th><th>Couverts</th><th>Site</th></tr></thead><tbody>
+          ${d.slots.map((v) => `<tr><td>${esc(v.time.replace(':', 'h'))}</td><td>${v.caisse.reservations}</td><td>${v.caisse.covers}</td><td>${v.reservation.blockedBy === 'caisse' ? '<span class="badge badge--off">Fermé par la caisse</span>' : v.reservation.available ? '<span class="badge badge--ok">Ouvert</span>' : `<span class="badge badge--wait">${esc(v.reservation.reason || 'Fermé')}</span>`}</td></tr>`).join('')}
+          </tbody></table>`).join('') : '<p class="muted">Aucune donnée reçue de la caisse sur les 14 prochains jours.</p>'}
+      </section>
+    </div>
+    <section class="card doc">
+      <header class="card__head"><h2>Brancher L’Addition</h2><p>L’API de L’Addition est réservée à ses partenaires : la caisse (ou un intégrateur relié à L’Addition) envoie le remplissage de ses créneaux à l’adresse ci-dessous.</p></header>
+      <ol class="steps">
+        <li><strong>Offre Premium L’Addition.</strong> Les intégrations partenaires en dépendent.</li>
+        <li><strong>Demande d’accès.</strong> Dans l’espace reporting L’Addition, rubrique « Activation partenaires », ou auprès de votre conseiller L’Addition, demandez l’envoi des réservations vers votre site (ou passez par un intégrateur déjà connecté à L’Addition).</li>
+        <li><strong>Jeton du site.</strong> Générez un jeton secret et enregistrez-le côté site : <code>npx wrangler secret put CAISSE_API_TOKEN</code>. Transmettez-le uniquement à L’Addition ou à l’intégrateur.</li>
+        <li><strong>Envoi des créneaux.</strong> À chaque changement (ou toutes les 5 minutes), la caisse envoie la journée concernée.</li>
+      </ol>
+      <div class="code"><p><b>PUT</b> ${esc(endpoint)}<br><b>Authorization:</b> Bearer &lt;jeton&gt;<br><b>Content-Type:</b> application/json</p><pre>${esc(example)}</pre></div>
+      <p class="tiny">Format accepté aussi : <code>{"date": "…", "reservations": [{"time": "19:30", "couverts": 4}, …]}</code>. Chaque envoi remplace la journée. Lecture côté caisse : <code>GET /api/caisse/v1/creneaux?date=…</code>, <code>/reservations?date=…</code> et <code>/commandes?date=…</code> (réservations et commandes passées sur le site).</p>
+    </section>`;
+}
+
+// ---------- Carte ----------
+
+function carte() {
+  const p = data.editing ? data.products.find((x) => x.id === data.editing) : null;
+  return `${head('La carte', 'Produits et prix.', 'Ajoutez, modifiez ou masquez un produit : la carte et le click & collect suivent immédiatement.')}
+    <form class="card" id="product-form">
+      <header class="card__head"><h2>${p ? `Modifier « ${esc(p.name)} »` : 'Ajouter un produit'}</h2></header>
+      <div class="form-grid">
+        <label class="field"><span>Nom</span><input name="name" required maxlength="100" value="${esc(p?.name || '')}"></label>
+        <label class="field"><span>Catégorie</span><select class="select" name="category">${Object.entries(CATEGORY_LABELS).map(([v, l]) => `<option value="${v}" ${p?.category === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+        <label class="field"><span>Prix (€)</span><input name="priceEuros" required type="number" step="0.01" min="0" max="1000" value="${p ? (p.priceCents / 100).toFixed(2) : ''}"></label>
+        <label class="field form-grid__wide"><span>Description</span><textarea name="description" required maxlength="350" rows="2">${esc(p?.description || '')}</textarea></label>
+      </div>
+      <div class="form-actions">
+        <label class="check-pill"><input type="checkbox" name="available" ${!p || p.available ? 'checked' : ''}><span>Disponible à la commande</span></label>
+        ${p ? '<button type="button" class="btn btn--ghost btn--sm" data-cancel-edit>Annuler</button>' : ''}
+        <button class="btn btn--ink">${p ? 'Enregistrer' : 'Ajouter le produit'}</button>
+      </div>
+    </form>
+    ${Object.entries(CATEGORY_LABELS).map(([category, label]) => {
+      const list = data.products.filter((x) => x.category === category);
+      if (!list.length) return '';
+      return `<section class="card"><header class="card__head"><h2>${esc(label)}</h2><p>${list.length} produit${list.length > 1 ? 's' : ''}</p></header>
+        <ul class="rows">${list.map((x) => `<li class="row${x.available ? '' : ' is-off'}">
+          <div class="row__body"><strong>${esc(x.name)} · ${money(x.priceCents)}</strong><span>${esc(x.description)}</span></div>
+          <div class="row__side">
+            <label class="mini-switch" title="Disponible"><input type="checkbox" role="switch" data-toggle-product="${x.id}" ${x.available ? 'checked' : ''} aria-label="${esc(x.name)} disponible"><span class="switch" aria-hidden="true"></span></label>
+            <button type="button" class="icon-btn" data-edit-product="${x.id}" aria-label="Modifier ${esc(x.name)}">${icon('edit', 18)}</button>
+            <button type="button" class="icon-btn icon-btn--danger" data-delete-product="${x.id}" aria-label="Supprimer ${esc(x.name)}">${icon('trash', 18)}</button>
+          </div>
+        </li>`).join('')}</ul></section>`;
+    }).join('')}`;
+}
+
+// ---------- Contenu ----------
+
+function contenu() {
+  const c = state.content;
+  const f = (name, label, max, help = '') => `<label class="field"><span>${esc(label)}${help ? ` <small>${esc(help)}</small>` : ''}</span><input name="${name}" required maxlength="${max}" value="${esc(c[name] || '')}"></label>`;
+  return `${head('Contenu public', 'Les textes du site.', 'Ils s’affichent immédiatement sur la page d’accueil.')}
+    <form class="card" id="content-form">
+      <header class="card__head"><h2>À la une</h2></header>
+      <div class="form-grid">
+        ${f('heroEyebrow', 'Surtitre', 80)}
+        ${f('heroTitle', 'Titre', 160, 'le dernier mot est mis en valeur')}
+        <label class="field form-grid__wide"><span>Texte</span><textarea name="heroText" required maxlength="500" rows="3">${esc(c.heroText || '')}</textarea></label>
+      </div>
+      <header class="card__head"><h2>Coordonnées</h2></header>
+      <div class="form-grid">
+        ${f('restaurantName', 'Nom du restaurant', 80)}
+        ${f('town', 'Ville', 80)}
+        ${f('address', 'Adresse', 160)}
+        ${f('phone', 'Téléphone', 30)}
+        <label class="field form-grid__wide"><span>Horaires (texte libre)</span><input name="openingHours" required maxlength="160" value="${esc(c.openingHours || '')}"></label>
+      </div>
+      <button class="btn btn--ink">Mettre à jour le site</button>
+    </form>`;
+}
+
+// ---------- Carrousel ----------
+
+function carrousel() {
+  const slides = state.slides;
+  return `${head('Carrousel', 'Les burgers de la semaine.', 'Ajoutez une photo, changez son ordre ou supprimez-la. Format paysage conseillé, 4 Mo maximum.')}
+    <form class="card" id="slide-form">
+      <div class="form-grid">
+        <label class="field"><span>Titre</span><input name="title" required maxlength="100" placeholder="Ex. Le double bacon"></label>
+        <label class="field dropzone"><span>${icon('image')} Choisir une photo (PNG, JPEG ou WebP)</span><input name="image" required type="file" accept="image/png,image/jpeg,image/webp"></label>
+      </div>
+      <button class="btn btn--ink">Ajouter au carrousel</button>
+    </form>
+    <section class="card">
+      ${slides.length ? `<ul class="slides-admin">${slides.map((s, i) => `<li>
+        <img src="${esc(safeImage(s.image))}" alt="" loading="lazy">
+        <div><strong>${esc(s.title)}</strong><small>Position ${i + 1}</small></div>
+        <div class="row__side">
+          <button type="button" class="icon-btn" data-move-slide="${s.id}" data-move="up" aria-label="Monter ${esc(s.title)}" ${i === 0 ? 'disabled' : ''}>${icon('up', 18)}</button>
+          <button type="button" class="icon-btn" data-move-slide="${s.id}" data-move="down" aria-label="Descendre ${esc(s.title)}" ${i === slides.length - 1 ? 'disabled' : ''}>${icon('down', 18)}</button>
+          <button type="button" class="icon-btn icon-btn--danger" data-delete-slide="${s.id}" aria-label="Supprimer ${esc(s.title)}">${icon('trash', 18)}</button>
+        </div>
+      </li>`).join('')}</ul>` : '<p class="muted">Le carrousel est vide : la page d’accueil n’affiche pas de photo.</p>'}
+    </section>`;
+}
+
+// ---------- Rendu ----------
+
+function sectionHtml() {
+  return { '': dashboard, clients, creneaux, caisse, carte, contenu, carrousel }[data.section]();
+}
+
+function layout() {
+  const pending = pendingCount();
+  return `<div class="admin">
+    <aside class="admin__side">
+      <a class="brand brand--light" href="/admin"><img src="/brand/logo-rond.webp" alt="" width="40" height="40"><span class="brand__name">${esc(state.content?.restaurantName || 'Le P’tit Resto 29')}<small>Administration</small></span></a>
+      <nav class="admin__nav" aria-label="Administration">${SECTIONS.map((s) => `<a href="/admin${s.id ? '/' + s.id : ''}" ${s.id === data.section ? 'aria-current="page"' : ''}>${icon(s.icon)}<span>${esc(s.label)}</span>${s.id === 'clients' && pending ? `<b class="count">${pending}</b>` : ''}</a>`).join('')}</nav>
+      <div class="admin__foot"><a href="/">${icon('external')}<span>Voir le site</span></a><button type="button" data-action="logout">${icon('logout')}<span>Déconnexion</span></button></div>
+    </aside>
+    <main class="admin__main" id="admin-main">${sectionHtml()}</main>
+  </div>`;
+}
+
+export function render() {
+  if (!isAdmin()) return `<main class="wrap empty-state"><img src="/brand/logo-rond.webp" alt="" width="72" height="72"><h1>Administration réservée.</h1><a class="btn btn--ink" href="/connexion">Se connecter</a></main>`;
+  return layout();
+}
+
+export function mount(root) {
+  if (!isAdmin()) return;
+
+  async function refresh() {
+    await load(location.pathname);
+    const y = window.scrollY;
+    root.innerHTML = layout();
+    window.scrollTo(0, y);
+  }
+  const run = async (button, task, message) => busy(button, async () => {
+    try { await task(); if (message) toast(message); await refresh(); } catch (e) { toast(e.message, 'error'); }
+  });
+
+  root.addEventListener('click', async (event) => {
+    const t = event.target;
+    const period = t.closest('[data-period]');
+    if (period) { data.period = period.dataset.period; return run(null, async () => {}); }
+    const customer = t.closest('[data-customer]');
+    if (customer) return run(customer, () => api(`/api/admin/customers/${customer.dataset.customer}`, { method: 'PATCH', body: { verified: customer.dataset.verified === 'true' } }), 'Compte client mis à jour.');
+    const delBlock = t.closest('[data-delete-block]');
+    if (delBlock) return run(delBlock, () => api(`/api/admin/blocks/${delBlock.dataset.deleteBlock}`, { method: 'DELETE' }), 'Créneau rouvert.');
+    const edit = t.closest('[data-edit-product]');
+    if (edit) { data.editing = edit.dataset.editProduct; root.innerHTML = layout(); $('#product-form', root).scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    if (t.closest('[data-cancel-edit]')) { data.editing = null; root.innerHTML = layout(); return; }
+    const delProduct = t.closest('[data-delete-product]');
+    if (delProduct) {
+      const product = data.products.find((x) => x.id === delProduct.dataset.deleteProduct);
+      if (!(await ask({ title: 'Supprimer ce produit ?', message: `« ${product?.name} » disparaîtra de la carte. Pour le retirer temporairement, masquez-le plutôt.`, confirmLabel: 'Supprimer', danger: true }))) return;
+      return run(delProduct, () => api(`/api/admin/products/${delProduct.dataset.deleteProduct}`, { method: 'DELETE' }), 'Produit supprimé.');
+    }
+    const move = t.closest('[data-move-slide]');
+    if (move) return run(move, () => api(`/api/admin/carousel/${move.dataset.moveSlide}`, { method: 'PATCH', body: { move: move.dataset.move } }));
+    const delSlide = t.closest('[data-delete-slide]');
+    if (delSlide) {
+      if (!(await ask({ title: 'Supprimer cette photo du carrousel ?', confirmLabel: 'Supprimer', danger: true }))) return;
+      return run(delSlide, () => api(`/api/admin/carousel/${delSlide.dataset.deleteSlide}`, { method: 'DELETE' }), 'Photo supprimée.');
+    }
+  });
+
+  root.addEventListener('input', (event) => {
+    if (event.target.id === 'client-filter') {
+      const q = event.target.value.trim().toLowerCase();
+      $$('#client-rows > li', root).forEach((li) => { li.hidden = q && !li.dataset.search.includes(q); });
+    }
+  });
+
+  root.addEventListener('change', async (event) => {
+    const t = event.target;
+    if (t.id === 'admin-date' && t.value) { data.date = t.value; return run(null, async () => {}); }
+    if (t.matches('[data-service]') && !t.closest('form')) {
+      const on = t.checked;
+      return run(null, () => api('/api/admin/services', { method: 'PATCH', body: { [t.dataset.service]: on } }),
+        `${t.dataset.service === 'clickCollectEnabled' ? 'Click & collect' : 'Réservations en ligne'} ${on ? 'ouvert' : 'fermé'} sur le site.`);
+    }
+    if (t.matches('form [data-service]')) {
+      const on = t.checked;
+      return run(null, () => api('/api/admin/services', { method: 'PATCH', body: { [t.dataset.service]: on } }), on ? 'Service ouvert sur le site.' : 'Service fermé sur le site.');
+    }
+    if (t.matches('[data-toggle-product]')) {
+      const p = data.products.find((x) => x.id === t.dataset.toggleProduct);
+      return run(null, () => api(`/api/admin/products/${p.id}`, { method: 'PATCH', body: { ...p, available: t.checked } }), t.checked ? 'Produit disponible.' : 'Produit masqué.');
+    }
+    if (t.matches('[data-status-id]')) {
+      const kind = t.dataset.statusKind;
+      const status = t.value;
+      let reason;
+      if (status === 'CANCELLED' && kind === 'reservations') {
+        reason = await ask({ title: 'Refuser cette réservation ?', message: 'Le créneau sera libéré.', input: { label: 'Motif communiqué au client', minLength: 3, maxLength: 300, placeholder: 'Ex. Fermeture exceptionnelle' }, confirmLabel: 'Refuser', danger: true });
+      } else if (status === 'CANCELLED' || status === 'COLLECTED') {
+        reason = await ask({ title: status === 'CANCELLED' ? 'Annuler cette commande ?' : 'Commande retirée et payée ?', message: status === 'CANCELLED' ? 'Le créneau sera libéré.' : 'Les points de fidélité seront crédités au client.', confirmLabel: 'Confirmer', danger: status === 'CANCELLED' });
+      }
+      if (reason === false) { await refresh(); return; }
+      return run(null, () => api(`/api/admin/${kind}/${t.dataset.statusId}`, { method: 'PATCH', body: { status, ...(typeof reason === 'string' ? { reason } : {}) } }), 'Statut mis à jour.');
+    }
+  });
+
+  root.addEventListener('submit', async (event) => {
+    const form = event.target;
+    event.preventDefault();
+    const button = form.querySelector('button:not([type=button])');
+    const fd = new FormData(form);
+    const minutes = (v) => toMinutes(String(v));
+    if (form.id === 'cc-form' || form.id === 'res-form') {
+      const key = form.id === 'cc-form' ? 'clickCollectMessage' : 'reservationsMessage';
+      return run(button, () => api('/api/admin/services', { method: 'PATCH', body: { [key]: fd.get(key) } }), 'Message enregistré.');
+    }
+    if (form.id === 'settings-form') {
+      return run(button, () => api('/api/admin/settings', { method: 'PATCH', body: {
+        slotIntervalMinutes: Number(fd.get('slotIntervalMinutes')), reservationCapacity: Number(fd.get('reservationCapacity')), pickupCapacity: Number(fd.get('pickupCapacity')),
+        lunchStartMinutes: minutes(fd.get('lunchStartMinutes')), lunchEndMinutes: minutes(fd.get('lunchEndMinutes')),
+        dinnerStartMinutes: minutes(fd.get('dinnerStartMinutes')), dinnerEndMinutes: minutes(fd.get('dinnerEndMinutes')),
+        openWeekdays: fd.getAll('weekdays').map(Number),
+      } }), 'Créneaux mis à jour.');
+    }
+    if (form.id === 'block-form') {
+      return run(button, () => api('/api/admin/blocks', { method: 'POST', body: { date: fd.get('date'), time: fd.get('time') || null, kind: fd.get('kind'), reason: fd.get('reason') } }), 'Fermeture enregistrée.');
+    }
+    if (form.id === 'caisse-form') {
+      return run(button, () => api('/api/admin/caisse', { method: 'PATCH', body: {
+        enabled: fd.has('enabled'), reservationThreshold: Number(fd.get('reservationThreshold')), coversThreshold: Number(fd.get('coversThreshold')),
+        blockReservations: fd.has('blockReservations'), blockPickup: fd.has('blockPickup'),
+      } }), 'Règles de la caisse enregistrées.');
+    }
+    if (form.id === 'product-form') {
+      const editing = data.editing;
+      const body = { name: fd.get('name'), category: fd.get('category'), description: fd.get('description'), priceCents: Math.round(Number(fd.get('priceEuros')) * 100), available: fd.has('available') };
+      return run(button, async () => {
+        await api(`/api/admin/products${editing ? '/' + editing : ''}`, { method: editing ? 'PATCH' : 'POST', body });
+        data.editing = null;
+      }, editing ? 'Produit enregistré.' : 'Produit ajouté à la carte.');
+    }
+    if (form.id === 'content-form') {
+      return run(button, () => api('/api/admin/content', { method: 'PATCH', body: Object.fromEntries(fd) }), 'Contenu du site mis à jour.');
+    }
+    if (form.id === 'slide-form') {
+      const file = fd.get('image');
+      if (file && file.size > 4 * 1024 * 1024) return toast('La photo dépasse 4 Mo.', 'error');
+      return run(button, () => api('/api/admin/carousel', { method: 'POST', body: fd }), 'Photo ajoutée au carrousel.');
+    }
+  });
+}

@@ -1,37 +1,56 @@
 # Le P'tit Resto 29
 
-Site du P'tit Resto 29 (burgers maison, Fouesnant) : carte, click & collect avec créneaux de retrait, réservation de table, espace client avec fidélité et back-office du restaurant.
+Site du P'tit Resto 29 (burgers maison, Fouesnant) : carte, click & collect avec créneaux de retrait, réservation de table, espace client avec fidélité, back-office du restaurant et connecteur pour la caisse L'Addition.
 
-Ce dépôt remplace l'hébergement ChatGPT Sites. L'interface est celle du site d'origine. Le serveur a été réécrit pour **Cloudflare Workers** (offre gratuite, usage commercial autorisé), avec une base **D1** (SQLite) et un espace **KV** pour les photos ajoutées depuis l'administration.
+Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflare Workers** (offre gratuite, usage commercial autorisé), avec une base **D1** (SQLite) et un espace **KV** pour les photos ajoutées depuis l'administration.
 
-## Ce qui a été repris du site d'origine (25/11/2026)
+## Le site
 
-- L'interface complète (HTML, CSS, JavaScript) : rendu identique.
-- Les textes de la page d'accueil, la carte complète (42 produits avec prix et descriptions) et les 3 photos du carrousel.
-- Les logos et les photos du restaurant, optimisés : environ 7 Mo d'images ramenés à 0,5 Mo, sans perte visible.
+- **Design** : refait de zéro en gardant la direction artistique d'origine (moutarde `#e8bd4a`, encre `#171717`, crème `#f7efdf`), ses textes et ses photos. Typographies Fraunces et DM Sans, hébergées par le site (aucune requête vers Google).
+- **Accueil** : à la une avec l'état d'ouverture en direct (« Ouvert · jusqu'à 13h30 »), carrousel « Burger de la semaine », carte par familles à onglets, click & collect avec panier en forme de ticket, réservation avec choix du jour et des créneaux en un geste, présentation du resto. Barre de raccourcis en bas d'écran sur mobile.
+- **Comptes clients** : inscription avec téléphone obligatoire, validation par le restaurant avant de commander ou réserver, historique et points de fidélité (1 point par euro sur chaque commande retirée).
+- **Back-office** (`/admin`) :
+  - tableau de bord jour / semaine / mois, avec suivi des statuts ;
+  - validation des clients ;
+  - services et créneaux : **interrupteurs click & collect et réservations en ligne** avec message affiché quand un service est fermé, horaires, capacités, jours d'ouverture ;
+  - **fermetures exceptionnelles** d'une journée ou d'un créneau ;
+  - **caisse L'Addition** ;
+  - carte, contenu et carrousel.
 
-**Non récupérable depuis l'extérieur** : les comptes clients, l'historique des commandes et réservations, le compte administrateur et les réglages exacts des créneaux. Le compte admin se recrée avec `npm run admin:remote`. Les clients recréent leur compte. Les créneaux démarrent avec : mardi au vendredi, 12h–13h30 et 19h–21h, pas de 15 min, 1 réservation et 5 retraits par créneau. Tout se modifie dans l'administration.
+Données reprises du site d'origine le 25/11/2026 : textes, carte complète (42 produits avec prix et descriptions), carrousel, logos et photos (7 Mo d'images ramenés à 0,5 Mo). **Non récupérables depuis l'extérieur** : comptes clients, historique, compte administrateur. Les clients recréent leur compte. Le compte admin se crée avec `npm run admin:remote`.
 
-## Différences avec l'original
+## Connecteur caisse L'Addition
 
-- **Bug corrigé** : à l'ouverture de l'administration, le formulaire « Règles de disponibilité » affichait 5 minutes et aucun jour ouvert au lieu des vrais réglages. Un clic sur « Enregistrer » fermait alors le restaurant à la réservation.
-- **Bug corrigé** : un burger ou une boisson ajouté depuis l'administration n'apparaissait ni sur la carte ni dans le click & collect. Il est maintenant rangé avec les burgers ou les softs.
-- **Ajout** : un lien « Mentions légales et confidentialité » en bas de page. Il est obligatoire, car le site collecte nom, e-mail et téléphone des clients. **Compléter les champs surlignés** dans `public/mentions-legales.html`.
-- **Polices** : la feuille de style d'origine prévoit Fraunces et DM Sans, mais son `@import` mal placé fait que ces polices n'étaient jamais chargées. Le rendu actuel, avec les polices du système, est conservé à l'identique.
-- **E-mails de confirmation** : pas d'envoi d'e-mail pour l'instant (`notification.sent = false`). Il faudrait un service d'envoi (ex. Brevo ou Resend, offres gratuites), à décider.
-- **Fidélité** : 1 point par euro, crédité quand une commande passe en « Retirée · payée sur place ».
+Quand la caisse signale beaucoup de réservations sur un créneau, ce créneau se ferme automatiquement sur le site. Les seuils se règlent dans *Administration → Caisse L'Addition* : nombre de réservations et/ou de couverts, et services concernés (réservation, click & collect).
+
+L'API de L'Addition n'est pas publique : elle est réservée à ses partenaires techniques, avec l'offre Premium et une activation depuis l'espace reporting (« Activation partenaires »). Le site expose donc une API que L'Addition, ou un intégrateur relié à L'Addition, appelle :
+
+```http
+PUT /api/caisse/v1/creneaux
+Authorization: Bearer <CAISSE_API_TOKEN>
+Content-Type: application/json
+
+{ "date": "2026-12-04", "slots": [ { "time": "19:30", "reservations": 5, "couverts": 18 } ] }
+```
+
+- Format accepté aussi : `{ "date": "…", "reservations": [ { "time": "19:30", "couverts": 4 } ] }`. Chaque envoi remplace la journée.
+- Chaque réservation de la caisse est rattachée au créneau du site qui contient son heure.
+- Lecture côté caisse (même jeton) : `GET /api/caisse/v1/creneaux?date=…` (état de chaque créneau), `/reservations?date=…` et `/commandes?date=…` (ce qui a été pris sur le site).
+- Jeton : `npx wrangler secret put CAISSE_API_TOKEN` en ligne, fichier `.dev.vars` en local (non versionné). À transmettre uniquement à L'Addition ou à l'intégrateur.
 
 ## Structure
 
 | Chemin | Rôle |
 | --- | --- |
-| `public/` | Interface (servie telle quelle) : `index.html`, `app.js`, `app.css`, images, page légale, en-têtes de sécurité (`_headers`) |
-| `src/worker.js` | API : comptes, sessions, créneaux, commandes, réservations, administration, photos |
-| `migrations/` | Schéma de la base et données de départ (contenu, carrousel, carte) |
+| `public/` | Interface : `index.html`, `app.css`, `js/` (modules : accueil, connexion, espace client, administration), polices, images, page légale, en-têtes de sécurité (`_headers`) |
+| `src/worker.js` | API : comptes, sessions, créneaux, commandes, réservations, services, fermetures, caisse, administration, photos |
+| `migrations/` | Schéma de la base et données de départ |
 | `scripts/create-admin.mjs` | Création du compte administrateur (le mot de passe n'est jamais stocké en clair) |
-| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (61 contrôles), **uniquement en local** |
+| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (89 contrôles), **uniquement en local** |
 
-Sécurité : mots de passe hachés (PBKDF2-SHA256, 100 000 itérations), cookie de session `HttpOnly` / `Secure` / `SameSite=Lax`, refus des requêtes venant d'un autre site, limitation des tentatives de connexion (10 par e-mail, 30 par IP, sur 15 min), vérification du contenu réel des images envoyées, CSP stricte.
+Sécurité : mots de passe hachés (PBKDF2-SHA256, 100 000 itérations), cookie de session `HttpOnly` / `Secure` / `SameSite=Lax`, refus des requêtes venant d'un autre site, limitation des tentatives de connexion (10 par e-mail, 30 par IP, sur 15 min), vérification du contenu réel des images envoyées, jeton caisse comparé à temps constant, CSP stricte (aucun script externe).
+
+À faire avant la mise en ligne : compléter les champs surlignés de `public/mentions-legales.html` (SIRET, forme juridique, responsable de publication, e-mail). Les e-mails de confirmation ne sont pas branchés (service d'envoi à choisir, par exemple Brevo ou Resend).
 
 ## Lancer en local
 
@@ -39,8 +58,9 @@ Sécurité : mots de passe hachés (PBKDF2-SHA256, 100 000 itérations), cookie 
 npm install
 npm run db:migrate:local
 npm run admin:local          # crée un compte admin local (e-mail + mot de passe demandés)
+echo "CAISSE_API_TOKEN=un-jeton-local" > .dev.vars
 npm run dev                  # http://127.0.0.1:8787
-ADMIN_EMAIL=… ADMIN_PASSWORD=… npm test   # recette, dans un second terminal
+ADMIN_EMAIL=… ADMIN_PASSWORD=… CAISSE_TOKEN=un-jeton-local npm test   # recette, dans un second terminal
 ```
 
 ## Mettre en ligne sur Cloudflare (gratuit)
@@ -52,10 +72,11 @@ ADMIN_EMAIL=… ADMIN_PASSWORD=… npm test   # recette, dans un second terminal
    npx wrangler kv namespace create MEDIA
    ```
    Recopier les deux identifiants affichés dans `wrangler.jsonc` (`database_id` et `id`).
-3. Initialiser la base en ligne et créer le compte admin :
+3. Initialiser la base en ligne, créer le compte admin et le jeton caisse :
    ```bash
    npm run db:migrate:remote
    npm run admin:remote
+   npx wrangler secret put CAISSE_API_TOKEN
    ```
 4. Publier : `npm run deploy`. Le site répond sur `https://leptitresto29.<votre-sous-domaine>.workers.dev`.
 5. Nom de domaine (optionnel) : dans Cloudflare, *Workers & Pages → leptitresto29 → Settings → Domains & Routes → Add custom domain*.

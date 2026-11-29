@@ -4,6 +4,7 @@
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:8787';
 const ADMIN = { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD };
+const CAISSE_TOKEN = process.env.CAISSE_TOKEN || 'jeton-caisse-local-de-test'; // valeur de .dev.vars en local
 if (!ADMIN.email || !ADMIN.password) throw new Error('Définir ADMIN_EMAIL et ADMIN_PASSWORD (compte admin local).');
 if (!/^http:\/\/(127\.0\.0\.1|localhost)/.test(BASE)) throw new Error('La recette ne doit viser que le serveur local.');
 
@@ -42,6 +43,7 @@ const admin = client();
 // Public
 let r = await guest('/api/content');
 check('contenu', r.status === 200 && r.data.content.restaurantName === "Le P'tit Resto 29" && r.data.slides.length >= 3);
+check('services publics', r.data.services?.clickCollect?.enabled === true && r.data.services?.hours?.openWeekdays?.length > 0);
 r = await guest('/api/catalog');
 check('carte publique', r.status === 200 && r.data.products.length >= 42, String(r.data.products?.length));
 const products = r.data.products;
@@ -177,7 +179,7 @@ check('ajout photo', r.status === 201 && r.data.slide.image.startsWith('/media/'
 const slide = r.data.slide;
 r = await guest(slide.image);
 check('photo servie', r.status === 200 && r.headers.get('content-type') === 'image/png' && r.data.byteLength === PNG.length);
-for (let i = 0; i < 5; i++) await admin('/api/admin/carousel/' + slide.id, { method: 'PATCH', body: { sortOrder: (await guest('/api/content')).data.slides.find((s) => s.id === slide.id).sortOrder - 10 } });
+for (let i = 0; i < 5; i++) await admin('/api/admin/carousel/' + slide.id, { method: 'PATCH', body: { move: 'up' } });
 r = await guest('/api/content');
 check('photo remontée en tête', r.data.slides[0].id === slide.id, r.data.slides.map((s) => s.title).join(', '));
 r = await admin('/api/admin/carousel/' + slide.id, { method: 'DELETE' });
@@ -189,6 +191,77 @@ form.set('title', 'Faux');
 form.set('image', new Blob([new TextEncoder().encode('<script>alert(1)</script>')], { type: 'image/png' }), 'faux.png');
 r = await admin('/api/admin/carousel', { method: 'POST', body: form });
 check('faux fichier image → 400', r.status === 400);
+
+// Interrupteur click & collect
+r = await admin('/api/admin/services', { method: 'PATCH', body: { clickCollectEnabled: false, clickCollectMessage: 'Pause hivernale' } });
+check('click & collect désactivé', r.status === 200);
+r = await guest('/api/content');
+check('click & collect fermé côté public', r.data.services.clickCollect.enabled === false && r.data.services.clickCollect.message === 'Pause hivernale');
+r = await customer('/api/auth/login', { method: 'POST', body: { email, password: 'un-mot-de-passe-solide' } });
+r = await customer('/api/slots?kind=pickup&date=' + DATE);
+check('créneaux de retrait fermés → 409', r.status === 409 && r.data.error === 'Pause hivernale');
+r = await customer('/api/orders', { method: 'POST', body: { date: DATE, time: '12:15', note: '', items: [{ productId: burger.id, quantity: 1 }] } });
+check('commande refusée service fermé → 409', r.status === 409);
+r = await customer('/api/slots?kind=reservation&date=' + DATE);
+check('réservations toujours ouvertes', r.status === 200 && r.data.slots.some((x) => x.available));
+r = await admin('/api/admin/services', { method: 'PATCH', body: { clickCollectEnabled: true } });
+r = await customer('/api/slots?kind=pickup&date=' + DATE);
+check('click & collect réactivé', r.status === 200 && r.data.slots.some((x) => x.available));
+
+// Fermetures manuelles
+r = await admin('/api/admin/blocks', { method: 'POST', body: { date: DATE, time: '19:45', kind: 'reservation', reason: 'Groupe privé' } });
+check('fermeture d\'un créneau', r.status === 201);
+const blockId = r.data.block?.id;
+r = await customer('/api/slots?kind=reservation&date=' + DATE);
+check('créneau fermé aux réservations', r.data.slots.find((x) => x.time === '19:45')?.reason === 'fermé');
+r = await customer('/api/slots?kind=pickup&date=' + DATE);
+check('même créneau ouvert au retrait', r.data.slots.find((x) => x.time === '19:45')?.available === true);
+await admin('/api/admin/blocks/' + blockId, { method: 'DELETE' });
+r = await admin('/api/admin/blocks', { method: 'POST', body: { date: DATE, kind: 'all', reason: 'Fermeture exceptionnelle' } });
+const dayBlock = r.data.block?.id;
+r = await customer('/api/slots?kind=pickup&date=' + DATE);
+check('journée fermée', r.data.slots.length > 0 && r.data.slots.every((x) => !x.available));
+r = await guest('/api/content');
+check('fermeture annoncée', r.data.services.closures.some((c) => c.date === DATE));
+r = await admin('/api/admin/blocks');
+check('liste des fermetures', r.data.blocks.some((b) => b.id === dayBlock));
+await admin('/api/admin/blocks/' + dayBlock, { method: 'DELETE' });
+r = await customer('/api/slots?kind=reservation&date=' + DATE);
+check('journée rouverte', r.data.slots.find((x) => x.time === '19:45')?.available === true);
+
+// Connecteur caisse (L'Addition)
+const caisse = (path, opts = {}) => fetch(BASE + path, { ...opts, headers: { 'content-type': 'application/json', ...(opts.headers || {}) } }).then(async (res) => ({ status: res.status, data: await res.json() }));
+r = await caisse('/api/caisse/v1/creneaux', { method: 'PUT', body: JSON.stringify({ date: DATE, slots: [] }) });
+check('caisse sans jeton → 401', r.status === 401);
+r = await caisse('/api/caisse/v1/creneaux', { method: 'PUT', headers: { authorization: 'Bearer mauvais' }, body: JSON.stringify({ date: DATE, slots: [] }) });
+check('caisse mauvais jeton → 401', r.status === 401);
+const auth = { authorization: 'Bearer ' + CAISSE_TOKEN };
+r = await caisse('/api/caisse/v1/creneaux', { method: 'PUT', headers: auth, body: JSON.stringify({ date: DATE, slots: [{ time: '20:00', reservations: 3, couverts: 10 }, { time: '20:05', reservations: 2, couverts: 6 }] }) });
+check('caisse : envoi des créneaux', r.status === 200 && r.data.slots === 2);
+r = await customer('/api/slots?kind=reservation&date=' + DATE);
+check('connecteur désactivé : créneau ouvert', r.data.slots.find((x) => x.time === '20:00')?.available === true);
+r = await admin('/api/admin/caisse', { method: 'PATCH', body: { enabled: true, reservationThreshold: 4, coversThreshold: 0, blockReservations: true, blockPickup: false } });
+check('seuils caisse', r.status === 200);
+r = await customer('/api/slots?kind=reservation&date=' + DATE);
+check('créneau saturé en caisse fermé (20:00 + 20:05 = 5 résas)', r.data.slots.find((x) => x.time === '20:00')?.reason === 'complet' && r.data.slots.find((x) => x.time === '20:15')?.available === true);
+r = await customer('/api/slots?kind=pickup&date=' + DATE);
+check('retrait non concerné', r.data.slots.find((x) => x.time === '20:00')?.available === true);
+r = await customer('/api/reservations', { method: 'POST', body: { phone: '06 12 34 56 78', guests: 2, date: DATE, time: '20:00', note: '' } });
+check('réservation refusée sur créneau saturé → 409', r.status === 409);
+r = await caisse('/api/caisse/v1/creneaux?date=' + DATE, { headers: auth });
+check('caisse : vue des créneaux', r.status === 200 && r.data.slots.find((x) => x.time === '20:00')?.motif === 'caisse');
+r = await caisse('/api/caisse/v1/reservations?date=' + DATE, { headers: auth });
+check('caisse : réservations du site', r.status === 200 && Array.isArray(r.data.reservations));
+r = await caisse('/api/caisse/v1/commandes?date=' + DATE, { headers: auth });
+check('caisse : commandes du site', r.status === 200 && r.data.commandes.some((c) => c.articles.length));
+r = await admin('/api/admin/caisse');
+check('admin : état du connecteur', r.status === 200 && r.data.tokenConfigured === true && r.data.lastSync?.date === DATE && r.data.days.some((d) => d.date === DATE));
+r = await caisse('/api/caisse/v1/creneaux', { method: 'PUT', headers: auth, body: JSON.stringify({ date: DATE, reservations: [{ time: '20:00', couverts: 2 }] }) });
+check('caisse : format liste', r.status === 200);
+r = await customer('/api/slots?kind=reservation&date=' + DATE);
+check('créneau rouvert sous le seuil', r.data.slots.find((x) => x.time === '20:00')?.available === true);
+await caisse('/api/caisse/v1/creneaux', { method: 'PUT', headers: auth, body: JSON.stringify({ date: DATE, slots: [] }) });
+await admin('/api/admin/caisse', { method: 'PATCH', body: { enabled: false, reservationThreshold: 4, coversThreshold: 0, blockReservations: true, blockPickup: true } });
 
 // Protections
 r = await admin('/api/admin/content', { method: 'PATCH', body: content, headers: { origin: 'https://exemple-malveillant.test' } });

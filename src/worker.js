@@ -1,5 +1,7 @@
 // Le P'tit Resto 29 : API du site (Cloudflare Workers + D1 + KV).
-// Reprend à l'identique le contrat attendu par l'interface d'origine (public/app.js).
+// Public : contenu, carte, comptes, créneaux, commandes, réservations.
+// Administration : suivi, clients, services, fermetures, caisse, carte, contenu, carrousel.
+// Caisse (L'Addition ou son intégrateur) : /api/caisse/v1/*, authentifiée par jeton.
 
 const SESSION_COOKIE = 'pr29_session';
 const SESSION_DAYS = 30;
@@ -21,7 +23,12 @@ const DEFAULT_SETTINGS = {
   slotIntervalMinutes: 15, reservationCapacity: 1, pickupCapacity: 5,
   lunchStartMinutes: 720, lunchEndMinutes: 810, dinnerStartMinutes: 1140, dinnerEndMinutes: 1260,
   openWeekdays: [2, 3, 4, 5],
+  clickCollectEnabled: true, clickCollectMessage: '',
+  reservationsEnabled: true, reservationsMessage: '',
 };
+const DEFAULT_CAISSE = { enabled: false, reservationThreshold: 4, coversThreshold: 0, blockReservations: true, blockPickup: true };
+const BLOCK_KINDS = ['all', 'reservation', 'pickup'];
+const MAX_GUESTS = 18;
 const IMAGE_TYPES = {
   'image/png': { ext: 'png', magic: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
   'image/jpeg': { ext: 'jpg', magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
@@ -108,6 +115,13 @@ async function verifyPassword(password, stored) {
   if (actual.length !== wanted.length) return false;
   let diff = 0;
   for (let i = 0; i < actual.length; i++) diff |= actual[i] ^ wanted[i];
+  return diff === 0;
+}
+
+async function sameSecret(a, b) {
+  const [x, y] = await Promise.all([sha256Hex(String(a)), sha256Hex(String(b))]);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x.charCodeAt(i) ^ y.charCodeAt(i);
   return diff === 0;
 }
 
@@ -283,23 +297,71 @@ function slotTimes(settings) {
   return times;
 }
 
+const toMinutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+const isClock = (v) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+
+// État de chaque créneau d'une journée, pour la réservation et pour le retrait.
+async function slotView(env, settings, date) {
+  const now = parisNow();
+  const caisse = await getConfig(env, 'caisse', DEFAULT_CAISSE);
+  const [res, ord, blocks, loads] = await env.DB.batch([
+    env.DB.prepare("SELECT time, COUNT(*) AS n, COALESCE(SUM(guests), 0) AS covers FROM reservations WHERE date = ? AND status <> 'CANCELLED' GROUP BY time").bind(date),
+    env.DB.prepare("SELECT time, COUNT(*) AS n FROM orders WHERE date = ? AND status <> 'CANCELLED' GROUP BY time").bind(date),
+    env.DB.prepare('SELECT time, kind, reason FROM slot_blocks WHERE date = ?').bind(date),
+    env.DB.prepare('SELECT time, reservations, covers FROM caisse_load WHERE date = ?').bind(date),
+  ]);
+  const times = settings.openWeekdays.includes(weekdayOf(date)) ? slotTimes(settings) : [];
+  const byTime = (rows) => Object.fromEntries(rows.results.map((r) => [r.time, r]));
+  const siteRes = byTime(res);
+  const siteOrd = byTime(ord);
+  // Les réservations de la caisse sont rattachées au créneau du site qui contient leur heure.
+  const load = {};
+  for (const l of loads.results) {
+    const m = toMinutes(l.time);
+    const t = times.find((start) => m >= start && m < start + settings.slotIntervalMinutes);
+    if (t === undefined) continue;
+    load[t] ||= { reservations: 0, covers: 0 };
+    load[t].reservations += l.reservations;
+    load[t].covers += l.covers;
+  }
+  return times.map((t) => {
+    const time = clock(t);
+    const past = date < now.date || (date === now.date && t <= now.minutes);
+    const caisseLoad = load[t] || { reservations: 0, covers: 0 };
+    const caisseFull = caisse.enabled && (
+      (caisse.reservationThreshold > 0 && caisseLoad.reservations >= caisse.reservationThreshold)
+      || (caisse.coversThreshold > 0 && caisseLoad.covers >= caisse.coversThreshold));
+    const block = (kind) => blocks.results.find((b) => (b.time === null || b.time === time) && (b.kind === 'all' || b.kind === kind));
+    const state = (kind, count, capacity, enabled, caisseApplies) => {
+      if (!enabled) return { available: false, reason: 'fermé' };
+      if (past) return { available: false, reason: 'passé' };
+      const b = block(kind);
+      if (b) return { available: false, reason: 'fermé', blockedBy: 'restaurant', note: b.reason };
+      if (caisseFull && caisseApplies) return { available: false, reason: 'complet', blockedBy: 'caisse' };
+      if (count >= capacity) return { available: false, reason: 'complet', blockedBy: 'capacité' };
+      return { available: true };
+    };
+    return {
+      time,
+      site: { reservations: siteRes[time]?.n || 0, covers: siteRes[time]?.covers || 0, orders: siteOrd[time]?.n || 0 },
+      caisse: caisseLoad,
+      reservation: state('reservation', siteRes[time]?.n || 0, settings.reservationCapacity, settings.reservationsEnabled, caisse.blockReservations),
+      pickup: state('pickup', siteOrd[time]?.n || 0, settings.pickupCapacity, settings.clickCollectEnabled, caisse.blockPickup),
+    };
+  });
+}
+
 async function computeSlots(env, kind, date) {
   if (!isValidDate(date)) throw new HttpError(400, 'Date invalide.');
   const now = parisNow();
   if (date < now.date) throw new HttpError(400, 'Cette date est déjà passée.');
   if (date > addDays(now.date, BOOKING_HORIZON_DAYS)) throw new HttpError(400, `Les créneaux sont ouverts ${BOOKING_HORIZON_DAYS} jours à l'avance.`);
   const settings = await getConfig(env, 'settings', DEFAULT_SETTINGS);
-  if (!settings.openWeekdays.includes(weekdayOf(date))) return { settings, slots: [] };
-  const table = kind === 'pickup' ? 'orders' : 'reservations';
+  if (kind === 'pickup' && !settings.clickCollectEnabled) throw new HttpError(409, settings.clickCollectMessage || 'Le click & collect est fermé pour le moment.');
+  if (kind === 'reservation' && !settings.reservationsEnabled) throw new HttpError(409, settings.reservationsMessage || 'Les réservations en ligne sont fermées pour le moment.');
   const capacity = kind === 'pickup' ? settings.pickupCapacity : settings.reservationCapacity;
-  const { results } = await env.DB.prepare(
-    `SELECT time, COUNT(*) AS n FROM ${table} WHERE date = ? AND status <> 'CANCELLED' GROUP BY time`,
-  ).bind(date).all();
-  const taken = Object.fromEntries(results.map((r) => [r.time, r.n]));
-  const slots = slotTimes(settings).map((t) => ({
-    time: clock(t),
-    available: !(date === now.date && t <= now.minutes) && (taken[clock(t)] || 0) < capacity,
-  }));
+  const view = await slotView(env, settings, date);
+  const slots = view.map((s) => ({ time: s.time, available: s[kind].available, ...(s[kind].reason ? { reason: s[kind].reason } : {}) }));
   return { settings, slots, capacity };
 }
 
@@ -317,6 +379,8 @@ async function handleApi(request, env, url) {
   const method = request.method;
   const path = url.pathname;
 
+  if (path.startsWith('/api/caisse/')) return handleCaisse(request, env, url);
+
   // Les requêtes qui modifient des données doivent venir du site lui-même.
   if (method !== 'GET' && method !== 'HEAD') {
     const origin = request.headers.get('origin');
@@ -330,7 +394,24 @@ async function handleApi(request, env, url) {
   if (method === 'GET' && path === '/api/session') return json({ user: user ? publicUser(user) : null });
 
   if (method === 'GET' && path === '/api/content') {
-    return json({ content: await getConfig(env, 'content', {}), slides: await listSlides(env) });
+    const settings = await getConfig(env, 'settings', DEFAULT_SETTINGS);
+    const today = parisNow().date;
+    const { results: closures } = await env.DB.prepare(
+      "SELECT date, reason FROM slot_blocks WHERE time IS NULL AND kind = 'all' AND date >= ? AND date <= ? ORDER BY date",
+    ).bind(today, addDays(today, 30)).all();
+    return json({
+      content: await getConfig(env, 'content', {}),
+      slides: await listSlides(env),
+      services: {
+        clickCollect: { enabled: settings.clickCollectEnabled, message: settings.clickCollectMessage },
+        reservations: { enabled: settings.reservationsEnabled, message: settings.reservationsMessage, maxGuests: MAX_GUESTS },
+        hours: {
+          openWeekdays: settings.openWeekdays, lunchStartMinutes: settings.lunchStartMinutes, lunchEndMinutes: settings.lunchEndMinutes,
+          dinnerStartMinutes: settings.dinnerStartMinutes, dinnerEndMinutes: settings.dinnerEndMinutes,
+        },
+        closures,
+      },
+    });
   }
 
   if (method === 'GET' && path === '/api/catalog') return json({ products: await listProducts(env, false) });
@@ -384,6 +465,8 @@ async function handleApi(request, env, url) {
 
   if (method === 'POST' && path === '/api/orders') {
     requireVerifiedCustomer(user);
+    const services = await getConfig(env, 'settings', DEFAULT_SETTINGS);
+    if (!services.clickCollectEnabled) throw new HttpError(409, services.clickCollectMessage || 'Le click & collect est fermé pour le moment.');
     const body = await readJson(request);
     const date = String(body.date || '');
     const time = String(body.time || '');
@@ -424,11 +507,13 @@ async function handleApi(request, env, url) {
 
   if (method === 'POST' && path === '/api/reservations') {
     requireVerifiedCustomer(user);
+    const services = await getConfig(env, 'settings', DEFAULT_SETTINGS);
+    if (!services.reservationsEnabled) throw new HttpError(409, services.reservationsMessage || 'Les réservations en ligne sont fermées pour le moment.');
     const body = await readJson(request);
     const date = String(body.date || '');
     const time = String(body.time || '');
     const phone = phoneNumber(body.phone);
-    const guests = integer(body.guests, { field: 'Le nombre de personnes', min: 1, max: 18 });
+    const guests = integer(body.guests, { field: 'Le nombre de personnes', min: 1, max: MAX_GUESTS });
     const note = text(body.note, { field: 'La demande particulière', max: 500 });
     const capacity = await assertSlotOpen(env, 'reservation', date, time);
     const id = crypto.randomUUID();
@@ -498,6 +583,7 @@ async function handleApi(request, env, url) {
     const body = await readJson(request);
     const minutes = (key, label) => integer(body[key], { field: label, min: 0, max: 1439 });
     const settings = {
+      ...(await getConfig(env, 'settings', DEFAULT_SETTINGS)),
       slotIntervalMinutes: Number(body.slotIntervalMinutes),
       reservationCapacity: integer(body.reservationCapacity, { field: 'Le nombre de réservations par créneau', min: 1, max: 30 }),
       pickupCapacity: integer(body.pickupCapacity, { field: 'Le nombre de retraits par créneau', min: 1, max: 80 }),
@@ -514,6 +600,80 @@ async function handleApi(request, env, url) {
     if (settings.lunchEndMinutes > settings.dinnerStartMinutes) throw new HttpError(400, 'Le service du midi doit se terminer avant celui du soir.');
     await setConfig(env, 'settings', settings);
     return json({ settings });
+  }
+
+  if (method === 'PATCH' && path === '/api/admin/services') {
+    const body = await readJson(request);
+    const settings = await getConfig(env, 'settings', DEFAULT_SETTINGS);
+    for (const key of ['clickCollectEnabled', 'reservationsEnabled']) {
+      if (key in body) {
+        if (typeof body[key] !== 'boolean') throw new HttpError(400, 'Valeur invalide.');
+        settings[key] = body[key];
+      }
+    }
+    for (const key of ['clickCollectMessage', 'reservationsMessage']) {
+      if (key in body) settings[key] = text(body[key], { field: 'Le message', max: 200 });
+    }
+    await setConfig(env, 'settings', settings);
+    return json({ settings });
+  }
+
+  if (method === 'GET' && path === '/api/admin/blocks') {
+    const { results } = await env.DB.prepare('SELECT id, date, time, kind, reason FROM slot_blocks WHERE date >= ? ORDER BY date, time IS NOT NULL, time')
+      .bind(parisNow().date).all();
+    return json({ blocks: results });
+  }
+
+  if (method === 'POST' && path === '/api/admin/blocks') {
+    const body = await readJson(request);
+    const date = String(body.date || '');
+    if (!isValidDate(date) || date < parisNow().date) throw new HttpError(400, 'Choisissez une date à venir.');
+    const time = body.time ? String(body.time) : null;
+    if (time !== null && !isClock(time)) throw new HttpError(400, 'Créneau invalide.');
+    const kind = String(body.kind || 'all');
+    if (!BLOCK_KINDS.includes(kind)) throw new HttpError(400, 'Type de fermeture inconnu.');
+    const reason = text(body.reason, { field: 'Le motif', max: 120 });
+    const id = crypto.randomUUID();
+    await env.DB.prepare('INSERT INTO slot_blocks (id, date, time, kind, reason) VALUES (?, ?, ?, ?, ?)').bind(id, date, time, kind, reason).run();
+    return json({ block: { id, date, time, kind, reason } }, 201);
+  }
+
+  if (method === 'DELETE' && (m = path.match(/^\/api\/admin\/blocks\/([\w-]{1,64})$/))) {
+    const r = await env.DB.prepare('DELETE FROM slot_blocks WHERE id = ?').bind(m[1]).run();
+    if (!r.meta.changes) throw new HttpError(404, 'Fermeture introuvable.');
+    return json({ ok: true });
+  }
+
+  if (method === 'GET' && path === '/api/admin/caisse') {
+    const settings = await getConfig(env, 'settings', DEFAULT_SETTINGS);
+    const today = parisNow().date;
+    const { results } = await env.DB.prepare('SELECT DISTINCT date FROM caisse_load WHERE date >= ? AND date <= ? ORDER BY date')
+      .bind(today, addDays(today, 13)).all();
+    const days = [];
+    for (const { date } of results) {
+      const view = await slotView(env, settings, date);
+      days.push({ date, slots: view.filter((v) => v.caisse.reservations || v.caisse.covers) });
+    }
+    return json({
+      config: await getConfig(env, 'caisse', DEFAULT_CAISSE),
+      tokenConfigured: Boolean(env.CAISSE_API_TOKEN),
+      lastSync: await getConfig(env, 'caisse_sync', {}).then((v) => (v.at ? v : null)),
+      days,
+    });
+  }
+
+  if (method === 'PATCH' && path === '/api/admin/caisse') {
+    const body = await readJson(request);
+    const config = {
+      enabled: body.enabled === true,
+      reservationThreshold: integer(body.reservationThreshold, { field: 'Le seuil de réservations', min: 0, max: 500 }),
+      coversThreshold: integer(body.coversThreshold, { field: 'Le seuil de couverts', min: 0, max: 2000 }),
+      blockReservations: body.blockReservations === true,
+      blockPickup: body.blockPickup === true,
+    };
+    if (config.enabled && !config.reservationThreshold && !config.coversThreshold) throw new HttpError(400, 'Indiquez au moins un seuil.');
+    await setConfig(env, 'caisse', config);
+    return json({ config });
   }
 
   if (method === 'GET' && path === '/api/admin/products') return json({ products: await listProducts(env, true) });
@@ -585,6 +745,7 @@ async function handleApi(request, env, url) {
     }
     if (method === 'PATCH') {
       const body = await readJson(request);
+      if (body.move === 'up' || body.move === 'down') body.sortOrder = slide.sort_order + (body.move === 'up' ? -10 : 10);
       const target = integer(body.sortOrder, { field: 'La position', min: -100000, max: 100000 });
       const movingUp = target < slide.sort_order;
       const { results } = await env.DB.prepare('SELECT id, sort_order FROM slides ORDER BY sort_order, id').all();
@@ -623,6 +784,86 @@ async function handleApi(request, env, url) {
       await env.DB.batch(statements);
     }
     return json({ ok: true, notification: { sent: false } });
+  }
+
+  throw new HttpError(404, 'Ressource introuvable.');
+}
+
+// ---------- Connecteur caisse (L'Addition) ----------
+// La caisse ou son intégrateur transmet le remplissage de ses créneaux ; au-delà des seuils réglés
+// dans l'administration, le créneau correspondant est fermé sur le site.
+
+async function handleCaisse(request, env, url) {
+  if (!env.CAISSE_API_TOKEN) throw new HttpError(503, 'Connecteur caisse non configuré.');
+  const auth = request.headers.get('authorization') || '';
+  if (!auth.startsWith('Bearer ') || !(await sameSecret(auth.slice(7), env.CAISSE_API_TOKEN))) throw new HttpError(401, 'Jeton caisse invalide.');
+  const method = request.method;
+  const path = url.pathname;
+  const today = parisNow().date;
+  const dateParam = (value) => {
+    const date = String(value || '');
+    if (!isValidDate(date) || date < addDays(today, -1) || date > addDays(today, 120)) throw new HttpError(400, 'Date invalide ou hors période (veille à J+120).');
+    return date;
+  };
+
+  if (method === 'PUT' && path === '/api/caisse/v1/creneaux') {
+    const body = await readJson(request);
+    const date = dateParam(body.date);
+    const totals = new Map();
+    const add = (time, reservations, covers) => {
+      if (!isClock(time)) throw new HttpError(400, `Heure invalide : ${String(time).slice(0, 10)}`);
+      const t = totals.get(time) || { reservations: 0, covers: 0 };
+      t.reservations += reservations; t.covers += covers;
+      totals.set(time, t);
+    };
+    if (Array.isArray(body.slots)) {
+      if (body.slots.length > 300) throw new HttpError(413, 'Trop de créneaux.');
+      for (const s of body.slots) add(s?.time, integer(s?.reservations ?? 0, { field: 'reservations', min: 0, max: 10000 }), integer(s?.couverts ?? 0, { field: 'couverts', min: 0, max: 100000 }));
+    } else if (Array.isArray(body.reservations)) {
+      if (body.reservations.length > 2000) throw new HttpError(413, 'Trop de réservations.');
+      for (const r of body.reservations) add(r?.time, 1, integer(r?.couverts ?? 0, { field: 'couverts', min: 0, max: 1000 }));
+    } else {
+      throw new HttpError(400, 'Envoyez « slots » (créneaux agrégés) ou « reservations » (liste).');
+    }
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM caisse_load WHERE date = ?').bind(date),
+      ...[...totals].map(([time, t]) => env.DB.prepare('INSERT INTO caisse_load (date, time, reservations, covers) VALUES (?, ?, ?, ?)').bind(date, time, t.reservations, t.covers)),
+    ]);
+    await setConfig(env, 'caisse_sync', { at: new Date().toISOString(), date, slots: totals.size });
+    return json({ ok: true, date, slots: totals.size });
+  }
+
+  if (method === 'GET' && path === '/api/caisse/v1/creneaux') {
+    const date = dateParam(url.searchParams.get('date'));
+    const settings = await getConfig(env, 'settings', DEFAULT_SETTINGS);
+    const view = await slotView(env, settings, date);
+    return json({
+      date,
+      slots: view.map((v) => ({
+        time: v.time, site: v.site, caisse: v.caisse,
+        reservationOuverte: v.reservation.available, retraitOuvert: v.pickup.available,
+        motif: v.reservation.blockedBy || v.pickup.blockedBy || null,
+      })),
+    });
+  }
+
+  if (method === 'GET' && path === '/api/caisse/v1/reservations') {
+    const date = dateParam(url.searchParams.get('date'));
+    const { results } = await env.DB.prepare(
+      `SELECT r.id, r.time, r.guests AS couverts, r.status, r.note, r.phone, u.name AS nom
+       FROM reservations r JOIN users u ON u.id = r.user_id WHERE r.date = ? ORDER BY r.time`,
+    ).bind(date).all();
+    return json({ date, reservations: results });
+  }
+
+  if (method === 'GET' && path === '/api/caisse/v1/commandes') {
+    const date = dateParam(url.searchParams.get('date'));
+    const { results } = await env.DB.prepare(
+      `SELECT o.id, o.time, o.status, o.note, o.subtotal_cents AS totalCentimes, u.name AS nom, u.phone AS telephone
+       FROM orders o JOIN users u ON u.id = o.user_id WHERE o.date = ? ORDER BY o.time`,
+    ).bind(date).all();
+    const items = await orderItems(env, results.map((o) => o.id));
+    return json({ date, commandes: results.map((o) => ({ ...o, articles: items[o.id] || [] })) });
   }
 
   throw new HttpError(404, 'Ressource introuvable.');
