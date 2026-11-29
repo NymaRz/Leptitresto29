@@ -8,15 +8,19 @@ export const state = {
   slides: [],
   services: null,
   products: [],
+  exhibits: [],
+  photos: {},
 };
 
 export async function loadPublic() {
-  const [content, catalog, session] = await Promise.all([api('/api/content'), api('/api/catalog'), api('/api/session')]);
+  const [content, catalog, session, expo] = await Promise.all([api('/api/content'), api('/api/catalog'), api('/api/session'), api('/api/exhibits')]);
   state.content = content.content;
   state.slides = content.slides;
   state.services = content.services;
   state.products = catalog.products;
   state.user = session.user;
+  state.exhibits = expo.exhibits;
+  state.photos = content.photos || {};
 }
 
 export async function refreshSession() {

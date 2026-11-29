@@ -5,6 +5,12 @@
 
 const SESSION_COOKIE = 'pr29_session';
 const SESSION_DAYS = 30;
+const ADMIN_SESSION_HOURS = 12; // session d'administration plus courte
+const DEFAULT_PHOTOS = {
+  restoMain: { image: '/photos/terrasse.webp', objectKey: null },
+  restoInset: { image: '/photos/burger-oignons.webp', objectKey: null },
+};
+const SITE_PHOTO_SLOTS = ['restoMain', 'restoInset'];
 const PBKDF2_ITERATIONS = 100000; // maximum accepté par Workers
 const LOGIN_MAX_FAILURES = { email: 10, ip: 30 };
 const LOGIN_WINDOW_SECONDS = 15 * 60;
@@ -203,14 +209,15 @@ async function currentUser(request, env) {
   return row || null;
 }
 
-async function createSession(env, userId) {
+async function createSession(env, userId, role = 'customer') {
   const token = randomToken();
   const now = Math.floor(Date.now() / 1000);
+  const lifetime = role === 'admin' ? ADMIN_SESSION_HOURS * 3600 : SESSION_DAYS * 86400;
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
-    env.DB.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await sha256Hex(token), userId, now + SESSION_DAYS * 86400),
+    env.DB.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await sha256Hex(token), userId, now + lifetime),
   ]);
-  return sessionCookie(token, SESSION_DAYS * 86400);
+  return sessionCookie(token, lifetime);
 }
 
 function requireUser(user) {
@@ -251,6 +258,41 @@ async function recordLoginFailure(env, keys) {
   ).bind(key, now, LOGIN_WINDOW_SECONDS)));
 }
 
+// ---------- Photos envoyées depuis l'administration ----------
+
+async function storeUploadedImage(env, file) {
+  if (!file || typeof file === 'string') throw new HttpError(400, 'Choisissez une photo.');
+  const type = IMAGE_TYPES[file.type];
+  if (!type) throw new HttpError(400, 'Formats acceptés : PNG, JPEG ou WebP.');
+  if (file.size > MAX_UPLOAD_BYTES) throw new HttpError(413, 'La photo dépasse 4 Mo.');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (!type.magic(bytes)) throw new HttpError(400, "Le fichier n'est pas une image valide.");
+  const id = crypto.randomUUID();
+  const key = `media/${id}.${type.ext}`;
+  await env.MEDIA.put(key, bytes, { metadata: { contentType: file.type } });
+  return { id, key, image: '/' + key };
+}
+
+// Une photo stockée n'est effacée que si plus rien ne l'utilise (carrousel ou exposition).
+async function releaseImage(env, objectKey) {
+  if (!objectKey) return;
+  const used = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM slides WHERE object_key = ?1) + (SELECT COUNT(*) FROM exhibits WHERE object_key = ?1)
+    + (SELECT COUNT(*) FROM products WHERE object_key = ?1) + (SELECT COUNT(*) FROM config WHERE key = 'photos' AND instr(value, ?1) > 0) AS n`).bind(objectKey).first();
+  if (!used.n) await env.MEDIA.delete(objectKey);
+}
+
+async function listExhibits(env) {
+  const { results } = await env.DB.prepare('SELECT id, title, week_of, image FROM exhibits ORDER BY week_of IS NULL, week_of DESC, created_at DESC').all();
+  return results.map((e) => ({ id: e.id, title: e.title, weekOf: e.week_of, image: e.image }));
+}
+
+function weekOfInput(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const date = String(value);
+  if (!isValidDate(date) || date > addDays(parisNow().date, 14)) throw new HttpError(400, 'Date de la semaine invalide.');
+  return date;
+}
+
 // ---------- Réglages, contenu, carte ----------
 
 async function getConfig(env, key, fallback) {
@@ -273,7 +315,7 @@ async function listProducts(env, includeHidden) {
   ).all();
   return results.map((p) => ({
     id: p.id, slug: p.slug, name: p.name, description: p.description, category: p.category,
-    priceCents: p.price_cents, available: !!p.available, sortOrder: p.sort_order,
+    priceCents: p.price_cents, available: !!p.available, sortOrder: p.sort_order, image: p.image || null,
   }));
 }
 
@@ -388,12 +430,15 @@ async function handleApi(request, env, url) {
   const method = request.method;
   const path = url.pathname;
 
+  if (method === 'POST' && path === '/api/caisse/chift-webhook') return handleChiftWebhook(request, env);
   if (path.startsWith('/api/caisse/')) return handleCaisse(request, env, url);
 
   // Les requêtes qui modifient des données doivent venir du site lui-même.
   if (method !== 'GET' && method !== 'HEAD') {
     const origin = request.headers.get('origin');
     if (origin && origin !== url.origin) throw new HttpError(403, 'Origine de la requête refusée.');
+    const fetchSite = request.headers.get('sec-fetch-site');
+    if (fetchSite && !['same-origin', 'none'].includes(fetchSite)) throw new HttpError(403, 'Origine de la requête refusée.');
   }
 
   const user = await currentUser(request, env);
@@ -408,8 +453,10 @@ async function handleApi(request, env, url) {
     const { results: closures } = await env.DB.prepare(
       "SELECT date, reason FROM slot_blocks WHERE time IS NULL AND kind = 'all' AND date >= ? AND date <= ? ORDER BY date",
     ).bind(today, addDays(today, 30)).all();
+    const photos = await getConfig(env, 'photos', DEFAULT_PHOTOS);
     return json({
       content: await getConfig(env, 'content', {}),
+      photos: Object.fromEntries(SITE_PHOTO_SLOTS.map((k) => [k, photos[k].image])),
       slides: await listSlides(env),
       services: {
         clickCollect: { enabled: settings.clickCollectEnabled, message: settings.clickCollectMessage },
@@ -424,6 +471,8 @@ async function handleApi(request, env, url) {
   }
 
   if (method === 'GET' && path === '/api/catalog') return json({ products: await listProducts(env, false) });
+
+  if (method === 'GET' && path === '/api/exhibits') return json({ exhibits: await listExhibits(env) });
 
   // --- Authentification ---
   if (method === 'POST' && path === '/api/auth/register') {
@@ -455,7 +504,7 @@ async function handleApi(request, env, url) {
       throw new HttpError(401, 'Adresse e-mail ou mot de passe incorrect.');
     }
     await env.DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind(keys[0]).run();
-    return json({ user: publicUser(found), redirect: found.role === 'admin' ? '/admin' : '/' }, 200, { 'set-cookie': await createSession(env, found.id) });
+    return json({ user: publicUser(found), redirect: found.role === 'admin' ? '/admin' : '/' }, 200, { 'set-cookie': await createSession(env, found.id, found.role) });
   }
 
   if (method === 'POST' && path === '/api/auth/logout') {
@@ -735,6 +784,59 @@ async function handleApi(request, env, url) {
     return json({ config });
   }
 
+  if (method === 'GET' && path === '/api/admin/chift') {
+    const secrets = await chiftSecrets(env);
+    return json({
+      config: await getConfig(env, 'chift', DEFAULT_CHIFT),
+      secretSet: Boolean(secrets.clientSecret),
+      webhookSecretSet: Boolean(secrets.webhookSecret),
+      status: await getConfig(env, 'chift_status', {}).then((v) => (v.at ? v : null)),
+      webhookUrl: `${url.origin}/api/caisse/chift-webhook`,
+    });
+  }
+
+  if (method === 'PATCH' && path === '/api/admin/chift') {
+    const body = await readJson(request);
+    const id = (value, label) => {
+      const v = text(value, { field: label, max: 100 });
+      if (v && !/^[\w-]+$/.test(v)) throw new HttpError(400, `${label} : caractères non valides.`);
+      return v;
+    };
+    const config = {
+      enabled: body.enabled === true,
+      accountId: id(body.accountId, 'Account ID'),
+      clientId: id(body.clientId, 'Client ID'),
+      consumerId: id(body.consumerId, 'Consumer ID'),
+      locationId: id(body.locationId, 'Location ID'),
+    };
+    const secrets = body.clearSecrets === true ? {} : await getConfig(env, 'chift_secret', {});
+    if (typeof body.clientSecret === 'string' && body.clientSecret.trim()) secrets.clientSecret = text(body.clientSecret, { field: 'Client Secret', max: 500 });
+    if (typeof body.webhookSecret === 'string' && body.webhookSecret.trim()) secrets.webhookSecret = text(body.webhookSecret, { field: 'Secret du webhook', max: 500 });
+    if (config.enabled && (!config.accountId || !config.clientId || !config.consumerId || !(env.CHIFT_CLIENT_SECRET || secrets.clientSecret))) {
+      throw new HttpError(400, 'Pour activer la synchronisation, renseignez Account ID, Client ID, Client Secret et Consumer ID.');
+    }
+    await setConfig(env, 'chift', config);
+    await setConfig(env, 'chift_secret', secrets);
+    chiftTokenCache = null;
+    return json({ config });
+  }
+
+  if (method === 'POST' && path === '/api/admin/chift/test') {
+    const cfg = await getConfig(env, 'chift', DEFAULT_CHIFT);
+    let data;
+    try {
+      data = await chiftFetch(env, cfg, '/pos/locations', { page: 1, size: 100 });
+    } catch (error) {
+      await setConfig(env, 'chift_status', { ok: false, at: new Date().toISOString(), error: error.message });
+      throw error;
+    }
+    const locations = (data.items || []).map((l) => ({ id: String(l.id), name: String(l.name || l.id) }));
+    await setConfig(env, 'chift_status', { ok: true, at: new Date().toISOString(), test: true });
+    return json({ ok: true, locations });
+  }
+
+  if (method === 'POST' && path === '/api/admin/chift/sync') return json(await syncChift(env, { manual: true }));
+
   if (method === 'GET' && path === '/api/admin/products') return json({ products: await listProducts(env, true) });
 
   if (method === 'POST' && path === '/api/admin/products') {
@@ -758,8 +860,10 @@ async function handleApi(request, env, url) {
       return json({ product: { id, ...p } });
     }
     if (method === 'DELETE') {
-      const r = await env.DB.prepare('DELETE FROM products WHERE id = ?').bind(id).run();
-      if (!r.meta.changes) throw new HttpError(404, 'Produit introuvable.');
+      const row = await env.DB.prepare('SELECT object_key FROM products WHERE id = ?').bind(id).first();
+      if (!row) throw new HttpError(404, 'Produit introuvable.');
+      await env.DB.prepare('DELETE FROM products WHERE id = ?').bind(id).run();
+      await releaseImage(env, row.object_key);
       return json({ ok: true });
     }
   }
@@ -776,21 +880,119 @@ async function handleApi(request, env, url) {
     let form;
     try { form = await request.formData(); } catch { throw new HttpError(400, 'Envoi de la photo invalide.'); }
     const title = text(form.get('title'), { field: 'Le titre', min: 1, max: 100 });
-    const file = form.get('image');
-    if (!file || typeof file === 'string') throw new HttpError(400, 'Choisissez une photo.');
-    const type = IMAGE_TYPES[file.type];
-    if (!type) throw new HttpError(400, 'Formats acceptés : PNG, JPEG ou WebP.');
-    if (file.size > MAX_UPLOAD_BYTES) throw new HttpError(413, 'La photo dépasse 4 Mo.');
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (!type.magic(bytes)) throw new HttpError(400, "Le fichier n'est pas une image valide.");
     const count = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(sort_order), 0) AS m FROM slides').first();
     if (count.n >= MAX_SLIDES) throw new HttpError(400, `Le carrousel contient déjà ${MAX_SLIDES} photos.`);
-    const id = crypto.randomUUID();
-    const key = `media/${id}.${type.ext}`;
-    await env.MEDIA.put(key, bytes, { metadata: { contentType: file.type } });
+    const { id, key } = await storeUploadedImage(env, form.get('image'));
     await env.DB.prepare('INSERT INTO slides (id, title, image, object_key, sort_order) VALUES (?, ?, ?, ?, ?)')
       .bind(id, title, '/' + key, key, count.m + 10).run();
     return json({ slide: { id, title, image: '/' + key, objectKey: key, sortOrder: count.m + 10 } }, 201);
+  }
+
+  if (method === 'POST' && (m = path.match(/^\/api\/admin\/carousel\/([\w-]{1,64})\/archive$/))) {
+    const slide = await env.DB.prepare('SELECT * FROM slides WHERE id = ?').bind(m[1]).first();
+    if (!slide) throw new HttpError(404, 'Photo introuvable.');
+    const body = await readJson(request);
+    const id = crypto.randomUUID();
+    const today = parisNow().date;
+    const weekOf = weekOfInput(body.weekOf) || addDays(today, -((weekdayOf(today) + 6) % 7));
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO exhibits (id, title, week_of, image, object_key) VALUES (?, ?, ?, ?, ?)').bind(id, slide.title, weekOf, slide.image, slide.object_key),
+      env.DB.prepare('DELETE FROM slides WHERE id = ?').bind(slide.id),
+    ]);
+    return json({ exhibit: { id, title: slide.title, weekOf, image: slide.image } }, 201);
+  }
+
+  // Dépôt d'une photo à un emplacement du site : slide:<id>, slide:new, exhibit:<id>, exhibit:new, product:<id>, site:<emplacement>.
+  if (method === 'POST' && path === '/api/admin/photo') {
+    let form;
+    try { form = await request.formData(); } catch { throw new HttpError(400, 'Envoi de la photo invalide.'); }
+    const slot = String(form.get('slot') || '');
+    const match = slot.match(/^(slide|exhibit|product|site):([\w-]{1,64})$/);
+    if (!match) throw new HttpError(400, 'Emplacement inconnu.');
+    const [, kind, target] = match;
+    if (kind === 'site' && !SITE_PHOTO_SLOTS.includes(target)) throw new HttpError(400, 'Emplacement inconnu.');
+    const tables = { slide: 'slides', exhibit: 'exhibits', product: 'products' };
+    let previous = null;
+    if (kind !== 'site' && target !== 'new') {
+      const row = await env.DB.prepare(`SELECT object_key FROM ${tables[kind]} WHERE id = ?`).bind(target).first();
+      if (!row) throw new HttpError(404, 'Emplacement introuvable.');
+      previous = row.object_key;
+    }
+    if (target === 'new' && !['slide', 'exhibit'].includes(kind)) throw new HttpError(400, 'Emplacement inconnu.');
+    if (kind === 'slide' && target === 'new') {
+      const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM slides').first();
+      if (count.n >= MAX_SLIDES) throw new HttpError(400, `Le carrousel contient déjà ${MAX_SLIDES} photos.`);
+    }
+    const stored = await storeUploadedImage(env, form.get('image'));
+    const title = text(form.get('title'), { field: 'Le titre', max: 100 });
+    if (kind === 'site') {
+      const photos = await getConfig(env, 'photos', DEFAULT_PHOTOS);
+      previous = photos[target]?.objectKey || null;
+      photos[target] = { image: stored.image, objectKey: stored.key };
+      await setConfig(env, 'photos', photos);
+    } else if (target === 'new' && kind === 'slide') {
+      const max = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM slides').first();
+      await env.DB.prepare('INSERT INTO slides (id, title, image, object_key, sort_order) VALUES (?, ?, ?, ?, ?)').bind(stored.id, title || 'Burger de la semaine', stored.image, stored.key, max.m + 10).run();
+    } else if (target === 'new' && kind === 'exhibit') {
+      await env.DB.prepare('INSERT INTO exhibits (id, title, week_of, image, object_key) VALUES (?, ?, ?, ?, ?)').bind(stored.id, title, weekOfInput(form.get('weekOf')), stored.image, stored.key).run();
+    } else {
+      await env.DB.prepare(`UPDATE ${tables[kind]} SET image = ?, object_key = ? WHERE id = ?`).bind(stored.image, stored.key, target).run();
+    }
+    await releaseImage(env, previous);
+    return json({ slot, image: stored.image }, 201);
+  }
+
+  if (method === 'DELETE' && path === '/api/admin/photo') {
+    const slot = String(url.searchParams.get('slot') || '');
+    const match = slot.match(/^(product|site):([\w-]{1,64})$/);
+    if (!match) throw new HttpError(400, 'Seules les photos des produits et du resto peuvent être retirées ici.');
+    const [, kind, target] = match;
+    let previous = null;
+    if (kind === 'product') {
+      const row = await env.DB.prepare('SELECT object_key FROM products WHERE id = ?').bind(target).first();
+      if (!row) throw new HttpError(404, 'Produit introuvable.');
+      previous = row.object_key;
+      await env.DB.prepare('UPDATE products SET image = NULL, object_key = NULL WHERE id = ?').bind(target).run();
+    } else {
+      if (!SITE_PHOTO_SLOTS.includes(target)) throw new HttpError(400, 'Emplacement inconnu.');
+      const photos = await getConfig(env, 'photos', DEFAULT_PHOTOS);
+      previous = photos[target]?.objectKey || null;
+      photos[target] = DEFAULT_PHOTOS[target];
+      await setConfig(env, 'photos', photos);
+    }
+    await releaseImage(env, previous);
+    return json({ ok: true });
+  }
+
+  if (method === 'GET' && path === '/api/admin/exhibits') return json({ exhibits: await listExhibits(env) });
+
+  if (method === 'POST' && path === '/api/admin/exhibits') {
+    let form;
+    try { form = await request.formData(); } catch { throw new HttpError(400, 'Envoi de la photo invalide.'); }
+    const title = text(form.get('title'), { field: 'Le titre', max: 100 });
+    const weekOf = weekOfInput(form.get('weekOf'));
+    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM exhibits').first();
+    if (count.n >= 500) throw new HttpError(400, 'L’exposition contient déjà 500 photos.');
+    const { id, key, image } = await storeUploadedImage(env, form.get('image'));
+    await env.DB.prepare('INSERT INTO exhibits (id, title, week_of, image, object_key) VALUES (?, ?, ?, ?, ?)').bind(id, title, weekOf, image, key).run();
+    return json({ exhibit: { id, title, weekOf, image } }, 201);
+  }
+
+  if ((m = path.match(/^\/api\/admin\/exhibits\/([\w-]{1,64})$/))) {
+    const exhibit = await env.DB.prepare('SELECT * FROM exhibits WHERE id = ?').bind(m[1]).first();
+    if (!exhibit) throw new HttpError(404, 'Photo introuvable.');
+    if (method === 'PATCH') {
+      const body = await readJson(request);
+      const title = text(body.title, { field: 'Le titre', max: 100 });
+      const weekOf = weekOfInput(body.weekOf);
+      await env.DB.prepare('UPDATE exhibits SET title = ?, week_of = ? WHERE id = ?').bind(title, weekOf, exhibit.id).run();
+      return json({ exhibit: { id: exhibit.id, title, weekOf, image: exhibit.image } });
+    }
+    if (method === 'DELETE') {
+      await env.DB.prepare('DELETE FROM exhibits WHERE id = ?').bind(exhibit.id).run();
+      await releaseImage(env, exhibit.object_key);
+      return json({ ok: true });
+    }
   }
 
   if ((m = path.match(/^\/api\/admin\/carousel\/([\w-]{1,64})$/))) {
@@ -799,11 +1001,16 @@ async function handleApi(request, env, url) {
     if (!slide) throw new HttpError(404, 'Photo introuvable.');
     if (method === 'DELETE') {
       await env.DB.prepare('DELETE FROM slides WHERE id = ?').bind(id).run();
-      if (slide.object_key) await env.MEDIA.delete(slide.object_key);
+      await releaseImage(env, slide.object_key);
       return json({ ok: true });
     }
     if (method === 'PATCH') {
       const body = await readJson(request);
+      if ('title' in body) {
+        const title = text(body.title, { field: 'Le titre', min: 1, max: 100 });
+        await env.DB.prepare('UPDATE slides SET title = ? WHERE id = ?').bind(title, id).run();
+        return json({ ok: true });
+      }
       if (body.move === 'up' || body.move === 'down') body.sortOrder = slide.sort_order + (body.move === 'up' ? -10 : 10);
       const target = integer(body.sortOrder, { field: 'La position', min: -100000, max: 100000 });
       const movingUp = target < slide.sort_order;
@@ -863,6 +1070,101 @@ async function handleApi(request, env, url) {
   }
 
   throw new HttpError(404, 'Ressource introuvable.');
+}
+
+// ---------- Chift (API unifiée de caisses, connecteur L'Addition) ----------
+// Chift donne accès aux tickets de la caisse (heure, couverts) mais pas aux réservations futures :
+// le remplissage du jour en caisse est rattaché aux créneaux du site, puis les seuils s'appliquent.
+
+const CHIFT_API = 'https://api.chift.eu';
+const DEFAULT_CHIFT = { enabled: false, accountId: '', clientId: '', consumerId: '', locationId: '' };
+let chiftTokenCache = null;
+
+async function chiftSecrets(env) {
+  const stored = await getConfig(env, 'chift_secret', {});
+  return { clientSecret: env.CHIFT_CLIENT_SECRET || stored.clientSecret || '', webhookSecret: env.CHIFT_WEBHOOK_SECRET || stored.webhookSecret || '' };
+}
+
+async function chiftFetch(env, cfg, path, params = {}) {
+  const { clientSecret } = await chiftSecrets(env);
+  if (!cfg.accountId || !cfg.clientId || !clientSecret || !cfg.consumerId) throw new HttpError(400, 'Renseignez Account ID, Client ID, Client Secret et Consumer ID.');
+  const now = Math.floor(Date.now() / 1000);
+  const cacheKey = `${cfg.accountId}:${cfg.clientId}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!chiftTokenCache || chiftTokenCache.key !== cacheKey || chiftTokenCache.expiresOn - 60 < now || attempt === 1) {
+      const res = await fetch(`${CHIFT_API}/token`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ clientId: cfg.clientId, clientSecret, accountId: cfg.accountId }),
+      });
+      if (!res.ok) throw new HttpError(502, res.status === 401 ? 'Chift refuse les identifiants (clé API, secret ou compte).' : `Chift indisponible (authentification, code ${res.status}).`);
+      const token = await res.json();
+      chiftTokenCache = { key: cacheKey, token: token.access_token, expiresOn: token.expires_on || now + (token.expires_in || 1800) };
+    }
+    const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== undefined && v !== null));
+    const res = await fetch(`${CHIFT_API}/consumers/${encodeURIComponent(cfg.consumerId)}${path}${query.size ? '?' + query : ''}`, { headers: { authorization: `Bearer ${chiftTokenCache.token}` } });
+    if (res.status === 401 && attempt === 0) continue;
+    if (!res.ok) throw new HttpError(502, `Chift a répondu ${res.status} sur ${path}.`);
+    return res.json();
+  }
+  throw new HttpError(502, 'Chift : authentification impossible.');
+}
+
+// Heure locale (Paris) d'un horodatage Chift.
+function parisClock(value) {
+  const str = String(value || '');
+  if (!/[zZ]|[+-]\d\d:?\d\d$/.test(str)) return { date: str.slice(0, 10), time: str.slice(11, 16) };
+  const d = new Date(str);
+  if (Number.isNaN(d.getTime())) return { date: '', time: '' };
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map((p) => [p.type, p.value]));
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
+}
+
+async function syncChift(env, { manual = false } = {}) {
+  const cfg = await getConfig(env, 'chift', DEFAULT_CHIFT);
+  if (!cfg.enabled && !manual) return { skipped: true };
+  const today = parisNow().date;
+  try {
+    const totals = new Map();
+    let orders = 0;
+    for (let page = 1; page <= 20; page++) {
+      const data = await chiftFetch(env, cfg, '/pos/orders', { date_from: today, date_to: today, state: 'all', location_id: cfg.locationId, page, size: 100 });
+      const items = Array.isArray(data.items) ? data.items : [];
+      for (const order of items) {
+        const { date, time } = parisClock(order.service_date || order.creation_date);
+        if (date !== today || !isClock(time)) continue;
+        const t = totals.get(time) || { reservations: 0, covers: 0 };
+        t.reservations += 1;
+        t.covers += Number.isInteger(order.guests) && order.guests > 0 ? order.guests : 0;
+        totals.set(time, t);
+        orders++;
+      }
+      if (items.length < 100) break;
+    }
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM caisse_load WHERE date = ?').bind(today),
+      ...[...totals].map(([time, t]) => env.DB.prepare('INSERT INTO caisse_load (date, time, reservations, covers) VALUES (?, ?, ?, ?)').bind(today, time, t.reservations, t.covers)),
+    ]);
+    const result = { at: new Date().toISOString(), date: today, slots: totals.size, orders, source: 'chift' };
+    await setConfig(env, 'caisse_sync', result);
+    await setConfig(env, 'chift_status', { ok: true, at: result.at, orders });
+    return result;
+  } catch (error) {
+    await setConfig(env, 'chift_status', { ok: false, at: new Date().toISOString(), error: error.message });
+    throw error;
+  }
+}
+
+async function handleChiftWebhook(request, env) {
+  const { webhookSecret } = await chiftSecrets(env);
+  if (!webhookSecret) throw new HttpError(503, 'Webhook Chift non configuré.');
+  const body = await request.text();
+  if (body.length > 64 * 1024) throw new HttpError(413, 'Requête trop volumineuse.');
+  const key = await crypto.subtle.importKey('raw', encoder.encode(webhookSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const expected = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(body)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (!(await sameSecret(request.headers.get('x-chift-signature') || '', expected))) throw new HttpError(401, 'Signature Chift invalide.');
+  const cfg = await getConfig(env, 'chift', DEFAULT_CHIFT);
+  if (cfg.enabled) await syncChift(env);
+  return json({ ok: true });
 }
 
 // ---------- Connecteur caisse (L'Addition) ----------
@@ -974,6 +1276,17 @@ async function handleMedia(env, url) {
 }
 
 export default {
+  async scheduled(event, env, ctx) {
+    const cfg = await getConfig(env, 'chift', DEFAULT_CHIFT);
+    if (!cfg.enabled) return;
+    const settings = await getConfig(env, 'settings', DEFAULT_SETTINGS);
+    const now = parisNow();
+    if (!settings.openWeekdays.includes(now.weekday === undefined ? weekdayOf(now.date) : now.weekday)) return;
+    const inService = [[settings.lunchStartMinutes, settings.lunchEndMinutes], [settings.dinnerStartMinutes, settings.dinnerEndMinutes]]
+      .some(([start, end]) => now.minutes >= start - 90 && now.minutes <= end + 30);
+    if (inService) ctx.waitUntil(syncChift(env).catch((e) => console.error('Chift', e.message)));
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     try {

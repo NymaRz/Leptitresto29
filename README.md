@@ -25,12 +25,29 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
   - clients : validation, mot de passe provisoire, suppression ;
   - services et créneaux : **interrupteurs click & collect et réservations en ligne** avec message affiché quand un service est fermé, horaires, capacités, jours d'ouverture ;
   - **fermetures exceptionnelles** d'une journée ou d'un créneau ;
-  - **caisse L'Addition** ;
-  - carte, contenu et carrousel.
+  - **caisse L'Addition** (connexion via Chift, ou envoi direct) ;
+  - carte (avec photo par produit), contenu, carrousel, **exposition** ;
+  - **Mon compte** : changement du mot de passe administrateur.
+- **Exposition** (`/exposition`) : galerie des burgers de la semaine passés, avec agrandissement, flèches et balayage sur mobile. Un burger du carrousel y passe d'un clic (« Exposer »).
+- **Photos par glisser-déposer** : connecté en administrateur, le bouton « Modifier les photos » du site permet de déposer une image directement sur un burger du carrousel, un produit de la carte, une photo du resto ou de l'exposition. Sur téléphone, un bouton ouvre la galerie ou l'appareil photo. Les photos lourdes sont réduites avant l'envoi (2000 px maximum).
 
-Données reprises du site d'origine le 25/11/2026 : textes, carte complète (42 produits avec prix et descriptions), carrousel, logos et photos (7 Mo d'images ramenés à 0,5 Mo). **Non récupérables depuis l'extérieur** : comptes clients, historique, compte administrateur. Les clients recréent leur compte. Le compte admin se crée avec `npm run admin:remote`.
+Données reprises du site d'origine le 25/11/2026 : textes, carte complète (42 produits avec prix et descriptions) et logos. **Aucune photo de l'ancien site n'est conservée** : les photos viennent des publications Facebook du restaurant (reprises de la fiche publique de l'Office de tourisme de Fouesnant). Les autres photos Instagram et Facebook se déposent depuis l'administration : l'accès automatique à ces réseaux n'est pas possible. **Non récupérables depuis l'extérieur** : comptes clients, historique, compte administrateur. Les clients recréent leur compte. Le compte admin se crée avec `npm run admin:remote`.
 
 ## Connecteur caisse L'Addition
+
+### Via Chift (recommandé)
+
+[Chift](https://docs.chift.eu) est une API unifiée de caisses qui dispose d'un connecteur L'Addition. Le site lit, pendant les services, les tickets du jour (heure, nombre de couverts) et les rattache aux créneaux. Les seuils de fermeture s'appliquent ensuite. Chift ne donne pas accès aux réservations futures : la fermeture automatique porte sur la journée en cours.
+
+1. L'Addition Premium (nécessaire aux intégrations).
+2. Compte Chift (sur devis), clé API sur `chift.app/api-keys` : **Account ID**, **Client ID**, **Client Secret**.
+3. Dans Chift, créer le « consumer » du restaurant et le connecter à L'Addition. Côté L'Addition : reporting → « Activation partenaires » → tuile Chift → clé à coller dans Chift. Cela donne le **Consumer ID**.
+4. *Administration → Caisse L'Addition* : renseigner les identifiants, puis « Tester la connexion », choisir le point de vente et activer la synchronisation.
+   - Le secret est enregistré côté serveur et n'est jamais réaffiché. Il peut aussi être fourni avec `npx wrangler secret put CHIFT_CLIENT_SECRET`.
+5. Synchronisation automatique toutes les 5 minutes pendant les services (tâche planifiée Cloudflare).
+   - Facultatif : un webhook Chift `pos.order.completed` vers `/api/caisse/chift-webhook`, signé avec un secret partagé (HMAC-SHA256), la rend immédiate.
+
+### Envoi direct
 
 Quand la caisse signale beaucoup de réservations sur un créneau, ce créneau se ferme automatiquement sur le site. Les seuils se règlent dans *Administration → Caisse L'Addition* : nombre de réservations et/ou de couverts, et services concernés (réservation, click & collect).
 
@@ -57,9 +74,23 @@ Content-Type: application/json
 | `src/worker.js` | API : comptes, sessions, créneaux, commandes, réservations, services, fermetures, caisse, administration, photos |
 | `migrations/` | Schéma de la base et données de départ |
 | `scripts/create-admin.mjs` | Création du compte administrateur (le mot de passe n'est jamais stocké en clair) |
-| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (110 contrôles), **uniquement en local** |
+| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (143 contrôles), **uniquement en local** |
 
-Sécurité : mots de passe hachés (PBKDF2-SHA256, 100 000 itérations), cookie de session `HttpOnly` / `Secure` / `SameSite=Lax`, refus des requêtes venant d'un autre site, limitation des tentatives de connexion (10 par e-mail, 30 par IP, sur 15 min), vérification du contenu réel des images envoyées, jeton caisse comparé à temps constant, CSP stricte (aucun script externe).
+Sécurité :
+- **Mots de passe et sessions** :
+  - mots de passe hachés (PBKDF2-SHA256, 100 000 itérations) ;
+  - cookie de session `HttpOnly` / `Secure` / `SameSite=Lax` ;
+  - session d'administration limitée à 12 heures.
+- **Accès à l'administration** :
+  - toutes les routes d'administration (dont le dépôt de photos et les réglages Chift) sont vérifiées côté serveur ;
+  - les requêtes venant d'un autre site sont refusées (`Origin` et `Sec-Fetch-Site`) ;
+  - les tentatives de connexion sont limitées (10 par e-mail, 30 par IP, sur 15 min).
+- **Photos et caisse** :
+  - le contenu réel des images envoyées est vérifié ;
+  - une photo remplacée est effacée du stockage dès que plus rien ne l'utilise ;
+  - le jeton caisse et la signature Chift sont comparés à temps constant ;
+  - les secrets Chift ne sont jamais renvoyés au navigateur.
+- **Navigateur** : CSP stricte, aucun script externe.
 
 À faire avant la mise en ligne : compléter les champs surlignés de `public/mentions-legales.html` (SIRET, forme juridique, responsable de publication, e-mail). Les e-mails de confirmation ne sont pas branchés (service d'envoi à choisir, par exemple Brevo ou Resend).
 
@@ -83,7 +114,7 @@ ADMIN_EMAIL=… ADMIN_PASSWORD=… CAISSE_TOKEN=un-jeton-local npm test   # rece
    npx wrangler kv namespace create MEDIA
    ```
    Recopier les deux identifiants affichés dans `wrangler.jsonc` (`database_id` et `id`).
-3. Initialiser la base en ligne, créer le compte admin et le jeton caisse :
+3. Initialiser la base en ligne, créer le compte admin (avec les identifiants communiqués en privé, à changer ensuite dans *Administration → Mon compte*) et le jeton caisse :
    ```bash
    npm run db:migrate:remote
    npm run admin:remote

@@ -12,6 +12,7 @@ let carouselTimer = null;
 
 const telHref = () => 'tel:' + (state.content.phone || '').replace(/[^\d+]/g, '');
 const canBook = () => state.user?.role === 'customer' && state.user.verified;
+const isAdmin = () => state.user?.role === 'admin';
 
 // ---------- Horaires ----------
 
@@ -74,10 +75,12 @@ function closureBar() {
 
 function carouselHtml() {
   const slides = state.slides.filter((s) => safeImage(s.image));
-  if (!slides.length) return '';
+  const addZone = isAdmin() ? '<div class="carousel__add photo-only" data-photo-slot="slide:new" data-photo-label="Ajouter un burger de la semaine"></div>' : '';
+  if (!slides.length) return isAdmin() ? `<div class="carousel carousel--empty">${addZone}<p>Aucun burger de la semaine : déposez une photo.</p></div>` : '';
   carouselIndex = Math.min(carouselIndex, slides.length - 1);
   return `<div class="carousel" aria-roledescription="carrousel" aria-label="Les burgers de la semaine">
-    ${slides.map((s, i) => `<figure class="carousel__slide${i === carouselIndex ? ' is-active' : ''}" aria-hidden="${i !== carouselIndex}">
+    ${addZone}
+    ${slides.map((s, i) => `<figure class="carousel__slide${i === carouselIndex ? ' is-active' : ''}" aria-hidden="${i !== carouselIndex}" data-photo-slot="slide:${s.id}" data-photo-label="Remplacer ce burger">
       <img src="${esc(safeImage(s.image))}" alt="${esc(s.title)}" ${i ? 'loading="lazy"' : 'fetchpriority="high"'}>
       <figcaption><span class="chip chip--mustard">Burger de la semaine</span><strong>${esc(s.title)}</strong></figcaption>
     </figure>`).join('')}
@@ -132,7 +135,8 @@ function gourmandNote() {
 
 function menuPanel(group) {
   return `<header class="board__head"><p class="eyebrow">${esc(group.eyebrow)}</p><h3>${esc(group.title)}</h3></header>
-    <div class="dishes">${group.products.map((p) => `<article class="dish">
+    <div class="dishes">${group.products.map((p) => `<article class="dish${p.image ? ' dish--photo' : ''}">
+      ${p.image || isAdmin() ? `<div class="dish__photo${p.image ? '' : ' photo-only'}" data-photo-slot="product:${p.id}" data-photo-label="${p.image ? 'Changer' : 'Ajouter une photo'}" ${p.image ? 'data-photo-removable="1"' : ''}>${p.image ? `<img src="${esc(safeImage(p.image))}" alt="${esc(p.name)}" loading="lazy">` : icon('image', 22)}</div>` : ''}
       <div class="dish__line"><h4>${esc(p.name)}${group.gourmand ? '<sup aria-label="Option Gourmand disponible">*</sup>' : ''}</h4><span class="dish__leader" aria-hidden="true"></span><span class="dish__price">${money(p.priceCents)}</span></div>
       <p>${esc(p.description)}</p>
     </article>`).join('')}</div>
@@ -251,7 +255,8 @@ function picks(group) {
   const g = gourmandProduct();
   return group.products.map((p) => {
     const qty = order.basket.get(p.id) || 0;
-    return `<li class="pick${qty ? ' is-selected' : ''}">
+    return `<li class="pick${qty ? ' is-selected' : ''}${p.image ? ' pick--photo' : ''}">
+      ${p.image ? `<img class="pick__photo" src="${esc(safeImage(p.image))}" alt="" loading="lazy">` : ''}
       <div class="pick__info">
         <h4>${esc(p.name)}${group.gourmand ? '<sup aria-label="Option Gourmand disponible">*</sup>' : ''}</h4>
         <p>${esc(p.description)}</p>
@@ -437,10 +442,9 @@ function resto() {
   return `<section class="section section--cream resto" id="resto">
     <div class="wrap resto__grid">
       <div class="resto__media">
-        <figure class="resto__facade"><img src="/resto/facade-le-ptit-resto-29.jpg" alt="Façade du P’tit Resto 29 à Fouesnant" width="960" height="720" loading="lazy">
+        <figure class="resto__facade" data-photo-slot="site:restoMain" data-photo-label="Remplacer la photo"><img src="${esc(safeImage(state.photos.restoMain) || '/photos/terrasse.webp')}" alt="Le P’tit Resto 29 à Fouesnant" width="1600" height="900" loading="lazy">
           <figcaption><span>Bienvenue chez nous</span><strong>${esc(c.address)}</strong></figcaption></figure>
-        <figure class="resto__kitchen"><img src="/resto/en-cuisine.webp" alt="La cuisine du P’tit Resto 29" width="640" height="640" loading="lazy">
-          <figcaption>En cuisine, chaque service se prépare sur place.</figcaption></figure>
+        <figure class="resto__kitchen" data-photo-slot="site:restoInset" data-photo-label="Remplacer"><img src="${esc(safeImage(state.photos.restoInset) || '/photos/burger-oignons.webp')}" alt="Un burger maison du P’tit Resto 29" width="956" height="538" loading="lazy"></figure>
       </div>
       <div class="resto__story">
         <p class="eyebrow">Le resto · depuis 2015</p>
@@ -459,8 +463,20 @@ function resto() {
 
 // ---------- Page ----------
 
+function expoTeaser() {
+  const list = state.exhibits.filter((e) => safeImage(e.image)).slice(0, 4);
+  if (!list.length) return '';
+  return `<section class="section section--paper expo-teaser" id="exposition">
+    <div class="wrap">
+      <header class="section-head"><div><p class="eyebrow">L’exposition</p><h2>Les burgers de la semaine passés.</h2><p>Une nouvelle recette chaque semaine : retrouvez toutes celles qui sont déjà sorties de la cuisine.</p></div></header>
+      <div class="expo-teaser__grid">${list.map((e) => `<a href="/exposition" class="expo-teaser__item"><img src="${esc(safeImage(e.image))}" alt="${esc(e.title || 'Burger de la semaine')}" loading="lazy"><span>${esc(e.title || 'Burger de la semaine')}</span></a>`).join('')}</div>
+      <a class="btn btn--ink btn--lg" href="/exposition">${icon('image')}Voir toute l’exposition (${state.exhibits.length})</a>
+    </div>
+  </section>`;
+}
+
 export function render() {
-  return closureBar() + hero() + carte() + commander() + reserver() + resto();
+  return closureBar() + hero() + carte() + commander() + reserver() + expoTeaser() + resto();
 }
 
 function showSlide(index) {

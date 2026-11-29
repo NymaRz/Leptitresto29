@@ -7,6 +7,8 @@ import * as home from './pages/home.js';
 import * as auth from './pages/auth.js';
 import * as account from './pages/account.js';
 import * as admin from './pages/admin.js';
+import * as expo from './pages/expo.js';
+import { enablePhotoEditing } from './photo-edit.js';
 
 const app = document.getElementById('app');
 let current = null;
@@ -29,6 +31,7 @@ function header() {
       <a href="/#carte">La carte</a>
       ${s.clickCollect.enabled ? '<a href="/#commander">Click & collect</a>' : ''}
       ${s.reservations.enabled ? '<a href="/#reserver">Réserver</a>' : ''}
+      <a href="/exposition">Exposition</a>
       <a href="/#resto">Le resto</a>
     </nav>
     <a class="btn btn--sm btn--outline topbar__account" href="${href}">${icon('user', 18)}<span>${label}</span></a>
@@ -42,6 +45,7 @@ function tabbar(path) {
     <a href="/#carte">${icon('book')}<span>Carte</span></a>
     ${s.clickCollect.enabled ? `<a href="/#commander">${icon('bag')}<span>Commander</span></a>` : ''}
     ${s.reservations.enabled ? `<a href="/#reserver">${icon('calendar')}<span>Réserver</span></a>` : ''}
+    <a href="/exposition" ${path === '/exposition' ? 'aria-current="page"' : ''}>${icon('image')}<span>Expo</span></a>
     <a href="${href}" ${path === href ? 'aria-current="page"' : ''}>${icon('user')}<span>Compte</span></a>
   </nav>`;
 }
@@ -65,12 +69,13 @@ function scrollToHash(smooth) {
   else window.scrollTo(0, 0);
 }
 
-export async function render() {
+export async function render(opts = {}) {
   const path = location.pathname.replace(/\/+$/, '') || '/';
   let page = home;
   let layout = 'public';
   if (path === '/connexion') page = auth;
   else if (path === '/compte') page = account;
+  else if (path === '/exposition') page = expo;
   else if (path === '/admin' || path.startsWith('/admin/')) { page = admin; layout = 'admin'; }
 
   if (page === auth && state.user) return navigate(accountLink()[0], true);
@@ -90,9 +95,33 @@ export async function render() {
   view.className = layout === 'admin' ? 'view view--admin' : 'view';
   view.innerHTML = layout === 'admin' ? page.render(path) : `${header()}<div id="contenu" class="page">${page.render(path)}</div>${footer()}${tabbar(path)}`;
   app.replaceChildren(view);
-  page.mount?.(view.querySelector('.page') || view, { navigate, path });
-  document.title = path.startsWith('/admin') ? `Administration · ${state.content.restaurantName}` : path === '/connexion' ? `Connexion · ${state.content.restaurantName}` : path === '/compte' ? `Mon compte · ${state.content.restaurantName}` : `${state.content.restaurantName} · Burgers maison à ${state.content.town}`;
-  requestAnimationFrame(() => scrollToHash(false));
+  page.mount?.(view.querySelector('.page') || view, { navigate, path, refreshView });
+  // Administrateur : dépôt de photos aux emplacements du site (mode « Photos » à activer sur les pages publiques).
+  if (state.user?.role === 'admin') {
+    if (layout === 'admin') document.body.classList.add('photo-edit');
+    else {
+      document.body.classList.toggle('photo-edit', photoMode());
+      view.insertAdjacentHTML('beforeend', `<button type="button" class="edit-pill" data-photo-mode aria-pressed="${photoMode()}">${icon('image', 18)}<span>${photoMode() ? 'Terminer les photos' : 'Modifier les photos'}</span></button>`);
+    }
+    enablePhotoEditing(view, { onChange: () => refreshView() });
+  } else {
+    document.body.classList.remove('photo-edit');
+  }
+  document.title = path.startsWith('/admin') ? `Administration · ${state.content.restaurantName}` : path === '/connexion' ? `Connexion · ${state.content.restaurantName}` : path === '/compte' ? `Mon compte · ${state.content.restaurantName}` : path === '/exposition' ? `Exposition · ${state.content.restaurantName}` : `${state.content.restaurantName} · Burgers maison à ${state.content.town}`;
+  if (!opts.keepScroll) requestAnimationFrame(() => scrollToHash(false));
+}
+
+// Mode « Photos » des administrateurs, mémorisé sur cet appareil.
+function photoMode() {
+  try { return localStorage.getItem('pr29_photo_mode') === '1'; } catch { return false; }
+}
+
+// Recharge les données publiques et réaffiche la page sans changer la position de lecture.
+export async function refreshView() {
+  const y = window.scrollY;
+  await loadPublic();
+  await render({ keepScroll: true });
+  window.scrollTo(0, y);
 }
 
 export function navigate(url, replace = false) {
@@ -112,6 +141,16 @@ async function logout() {
 document.addEventListener('click', (event) => {
   const out = event.target.closest('[data-action="logout"]');
   if (out) { event.preventDefault(); logout(); return; }
+  const mode = event.target.closest('[data-photo-mode]');
+  if (mode) {
+    const on = !photoMode();
+    try { localStorage.setItem('pr29_photo_mode', on ? '1' : '0'); } catch { /* mode non mémorisé */ }
+    document.body.classList.toggle('photo-edit', on);
+    mode.setAttribute('aria-pressed', String(on));
+    mode.querySelector('span').textContent = on ? 'Terminer les photos' : 'Modifier les photos';
+    if (on) toast('Mode photos : glissez une image sur un burger, une photo du resto ou de l’exposition.');
+    return;
+  }
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const link = event.target.closest('a[href]');
   if (!link || link.target || link.hasAttribute('download')) return;

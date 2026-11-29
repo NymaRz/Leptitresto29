@@ -5,13 +5,13 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
 
-/carousel/*
+/photos/*
   Cache-Control: public, max-age=604800
 
 /brand/*
   Cache-Control: public, max-age=604800
 
-/resto/*
+/exposition/*
   Cache-Control: public, max-age=604800
 
 /fonts/*

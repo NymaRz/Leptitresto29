@@ -9,7 +9,7 @@ export const esc = (value) => String(value ?? '').replace(/[&<>'"]/g, (c) => ESC
 export const money = (cents) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(Number(cents || 0) / 100);
 
 // Seules les images servies par le site sont affichées.
-export const safeImage = (url) => (/^\/(carousel|media|resto|brand)\//.test(url || '') ? url : '');
+export const safeImage = (url) => (/^\/(photos|exposition|media|brand)\/[\w./-]+$/.test(url || '') ? url : '');
 
 export function parisNow() {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {

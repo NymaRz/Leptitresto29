@@ -3,6 +3,7 @@
 import { $, $$, esc, money, parisNow, addDays, weekdayOf, DAY_SHORT, dateLong, dateShort, dateFull, clock, toMinutes, statusBadge, STATUS, icon, toast, ask, busy, safeImage } from '../util.js';
 import { api } from '../api.js';
 import { state, loadPublic } from '../store.js';
+import { shrinkImage } from '../photo-edit.js';
 
 const SECTIONS = [
   { id: '', label: 'Tableau de bord', icon: 'home' },
@@ -12,11 +13,13 @@ const SECTIONS = [
   { id: 'carte', label: 'Carte', icon: 'burger' },
   { id: 'contenu', label: 'Contenu du site', icon: 'text' },
   { id: 'carrousel', label: 'Carrousel', icon: 'image' },
+  { id: 'exposition', label: 'Exposition', icon: 'star' },
+  { id: 'compte', label: 'Mon compte', icon: 'lock' },
 ];
 const CATEGORY_LABELS = { BURGER: 'Burgers, plats & formules', ACCOMPAGNEMENT: 'Accompagnements & p’tits plus', BOISSON: 'Boissons', DESSERT: 'Desserts' };
 const BLOCK_LABELS = { all: 'Réservations et click & collect', reservation: 'Réservations seulement', pickup: 'Click & collect seulement' };
 
-const data = { section: '', period: 'day', date: parisNow().date, overview: null, products: [], blocks: [], caisse: null, editing: null };
+const data = { section: '', period: 'day', date: parisNow().date, overview: null, products: [], blocks: [], caisse: null, editing: null, exhibits: [], chift: null, chiftLocations: [] };
 
 const isAdmin = () => state.user?.role === 'admin';
 
@@ -27,8 +30,9 @@ export async function load(path) {
   const tasks = [api(`/api/admin/overview?period=${data.period}&date=${data.date}`).then((r) => { data.overview = r; })];
   if (data.section === 'carte') tasks.push(api('/api/admin/products').then((r) => { data.products = r.products; }));
   if (data.section === 'creneaux') tasks.push(api('/api/admin/blocks').then((r) => { data.blocks = r.blocks; }));
-  if (data.section === 'caisse') tasks.push(api('/api/admin/caisse').then((r) => { data.caisse = r; }));
+  if (data.section === 'caisse') tasks.push(api('/api/admin/caisse').then((r) => { data.caisse = r; }), api('/api/admin/chift').then((r) => { data.chift = r; }));
   if (data.section === 'contenu' || data.section === 'carrousel') tasks.push(loadPublic());
+  if (data.section === 'exposition') tasks.push(api('/api/admin/exhibits').then((r) => { data.exhibits = r.exhibits; }));
   await Promise.all(tasks);
 }
 
@@ -190,10 +194,11 @@ function caisse() {
   const example = JSON.stringify({ date: addDays(parisNow().date, 1), slots: [{ time: '19:30', reservations: 5, couverts: 18 }, { time: '20:00', reservations: 2, couverts: 6 }] }, null, 2);
   return `${head('Connecteur caisse', 'Caisse L’Addition.', 'Quand la caisse signale beaucoup de réservations sur un créneau, ce créneau se ferme automatiquement sur le site.')}
     <section class="kpis">
-      <article><span>Jeton d’accès</span><strong class="${c.tokenConfigured ? 'is-ok' : 'is-wait'}">${c.tokenConfigured ? 'Configuré' : 'À configurer'}</strong><small>${c.tokenConfigured ? 'La caisse peut envoyer ses créneaux.' : 'Voir « Brancher L’Addition » ci-dessous.'}</small></article>
+      <article><span>Envoi direct · jeton</span><strong class="${c.tokenConfigured ? 'is-ok' : 'is-wait'}">${c.tokenConfigured ? 'Configuré' : 'À configurer'}</strong><small>${c.tokenConfigured ? 'La caisse peut envoyer ses créneaux.' : 'Voir « Brancher L’Addition » ci-dessous.'}</small></article>
       <article><span>Dernier envoi de la caisse</span><strong class="kpi-text">${c.lastSync ? esc(new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Paris' }).format(new Date(c.lastSync.at))) : '—'}</strong><small>${c.lastSync ? `${c.lastSync.slots} créneau${c.lastSync.slots > 1 ? 'x' : ''} pour le ${esc(dateShort(c.lastSync.date))}` : 'Aucun envoi reçu pour l’instant.'}</small></article>
       <article><span>Fermeture automatique</span><strong class="${cfg.enabled ? 'is-ok' : ''}">${cfg.enabled ? 'Active' : 'Inactive'}</strong><small>${cfg.enabled ? `Dès ${cfg.reservationThreshold || '—'} résas${cfg.coversThreshold ? ` ou ${cfg.coversThreshold} couverts` : ''}` : 'Les données de la caisse sont ignorées.'}</small></article>
     </section>
+    ${chiftCard()}
     <div class="admin-cols">
       <form class="card stack" id="caisse-form">
         <header class="card__head"><h2>Règles de fermeture</h2><p>Un créneau du site se ferme dès qu’un des seuils est atteint dans la caisse.</p></header>
@@ -216,8 +221,8 @@ function caisse() {
           </tbody></table>`).join('') : '<p class="muted">Aucune donnée reçue de la caisse sur les 14 prochains jours.</p>'}
       </section>
     </div>
-    <section class="card doc">
-      <header class="card__head"><h2>Brancher L’Addition</h2><p>L’API de L’Addition est réservée à ses partenaires : la caisse (ou un intégrateur relié à L’Addition) envoie le remplissage de ses créneaux à l’adresse ci-dessous.</p></header>
+    <details class="card doc">
+      <summary class="card__head"><h2>Autre solution : envoi direct par la caisse</h2><p>Sans Chift, L’Addition (ou un intégrateur relié à L’Addition) peut envoyer le remplissage de ses créneaux, y compris les réservations à venir, à l’adresse ci-dessous.</p></summary>
       <ol class="steps">
         <li><strong>Offre Premium L’Addition.</strong> Les intégrations partenaires en dépendent.</li>
         <li><strong>Demande d’accès.</strong> Dans l’espace reporting L’Addition, rubrique « Activation partenaires », ou auprès de votre conseiller L’Addition, demandez l’envoi des réservations vers votre site (ou passez par un intégrateur déjà connecté à L’Addition).</li>
@@ -226,14 +231,63 @@ function caisse() {
       </ol>
       <div class="code"><p><b>PUT</b> ${esc(endpoint)}<br><b>Authorization:</b> Bearer &lt;jeton&gt;<br><b>Content-Type:</b> application/json</p><pre>${esc(example)}</pre></div>
       <p class="tiny">Format accepté aussi : <code>{"date": "…", "reservations": [{"time": "19:30", "couverts": 4}, …]}</code>. Chaque envoi remplace la journée. Lecture côté caisse : <code>GET /api/caisse/v1/creneaux?date=…</code>, <code>/reservations?date=…</code> et <code>/commandes?date=…</code> (réservations et commandes passées sur le site).</p>
-    </section>`;
+    </details>`;
+}
+
+function chiftCard() {
+  const ch = data.chift;
+  if (!ch) return '';
+  const c = ch.config;
+  const fmt = (iso) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Paris' }).format(new Date(iso));
+  const status = ch.status
+    ? (ch.status.ok ? `<span class="badge badge--ok">Connexion OK · ${esc(fmt(ch.status.at))}${ch.status.orders !== undefined ? ` · ${ch.status.orders} ticket(s) lus` : ''}</span>` : `<span class="badge badge--off">Erreur · ${esc(fmt(ch.status.at))}</span> <span class="tiny">${esc(ch.status.error || '')}</span>`)
+    : '<span class="badge badge--wait">Jamais testée</span>';
+  const field = (name, label, value, attrs = '') => `<label class="field"><span>${label}</span><input name="${name}" value="${esc(value || '')}" maxlength="100" autocomplete="off" spellcheck="false" ${attrs}></label>`;
+  const locations = data.chiftLocations;
+  return `<section class="card" id="chift">
+    <header class="card__head"><p class="eyebrow">Recommandé</p><h2>Connexion L’Addition via Chift</h2>
+      <p>Chift relie la caisse L’Addition au site. Pendant les services, toutes les 5 minutes (ou dès qu’un ticket est encaissé si le webhook est configuré), les tickets du jour sont lus et rattachés aux créneaux : les règles de fermeture ci-dessous s’appliquent.</p></header>
+    <p class="chift-status">${status}</p>
+    <form id="chift-form" class="stack" autocomplete="off">
+      <label class="switch-card${c.enabled ? ' is-on' : ''}"><input type="checkbox" role="switch" name="enabled" ${c.enabled ? 'checked' : ''}><span class="switch" aria-hidden="true"></span><span><strong>Synchronisation automatique</strong><small>Lire les tickets de la caisse pendant les services</small></span></label>
+      <div class="form-grid">
+        ${field('accountId', 'Account ID', c.accountId)}
+        ${field('clientId', 'Client ID', c.clientId)}
+        <label class="field"><span>Client Secret</span><input name="clientSecret" type="password" maxlength="500" autocomplete="new-password" placeholder="${ch.secretSet ? '•••••• enregistré (laisser vide pour le garder)' : 'Affiché une seule fois par Chift'}"></label>
+        ${field('consumerId', 'Consumer ID (le restaurant dans Chift)', c.consumerId)}
+        ${locations.length
+          ? `<label class="field"><span>Point de vente</span><select class="select" name="locationId"><option value="">Tous les points de vente</option>${locations.map((l) => `<option value="${esc(l.id)}" ${l.id === c.locationId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>`
+          : field('locationId', 'Location ID <small>(facultatif)</small>', c.locationId)}
+        <label class="field"><span>Secret du webhook <small>(facultatif)</small></span><input name="webhookSecret" type="password" maxlength="500" autocomplete="new-password" placeholder="${ch.webhookSecretSet ? '•••••• enregistré' : 'Secret de signature défini dans Chift'}"></label>
+      </div>
+      <p class="tiny">Adresse du webhook à déclarer dans Chift (événement <code>pos.order.completed</code>) : <code>${esc(ch.webhookUrl)}</code></p>
+      <div class="form-actions">
+        <button class="btn btn--ink">Enregistrer</button>
+        <button type="button" class="btn btn--ghost" data-chift="test">${icon('plug', 18)}Tester la connexion</button>
+        <button type="button" class="btn btn--ghost" data-chift="sync">Synchroniser maintenant</button>
+        ${ch.secretSet || ch.webhookSecretSet ? '<button type="button" class="link-danger" data-chift="clear">Effacer les secrets</button>' : ''}
+      </div>
+    </form>
+    <details class="howto">
+      <summary>Comment obtenir ces informations ?</summary>
+      <ol class="steps">
+        <li><strong>L’Addition Premium</strong> : les intégrations partenaires en dépendent.</li>
+        <li><strong>Compte Chift</strong> (sur devis) : créez une clé API sur <code>chift.app/api-keys</code>. Vous y trouvez l’Account ID, le Client ID et le Client Secret (affiché une seule fois, à copier tout de suite).</li>
+        <li><strong>Le restaurant dans Chift</strong> : créez le « consumer » du P’tit Resto 29 et lancez la connexion L’Addition. Son identifiant est le Consumer ID.</li>
+        <li><strong>Côté L’Addition</strong> : reporting.laddition.com → « Activation partenaires » → tuile Chift → « Configurer » : générez la clé, collez-la dans Chift, puis « Vérifier la connexion ».</li>
+        <li><strong>Ici</strong> : renseignez les identifiants, « Tester la connexion », choisissez le point de vente, activez la synchronisation.</li>
+        <li><strong>Facultatif</strong> : dans Chift, créez un webhook <code>pos.order.completed</code> vers l’adresse ci-dessus avec un secret de signature, recopié ici : la mise à jour devient immédiate.</li>
+      </ol>
+      <p class="tiny">Chift lit les tickets de caisse (heure, couverts, sur place ou à emporter) mais pas les réservations à venir : la fermeture automatique s’applique donc à la journée en cours. Le secret n’est jamais réaffiché ni renvoyé par le site.</p>
+    </details>
+  </section>`;
 }
 
 // ---------- Carte ----------
 
 function carte() {
   const p = data.editing ? data.products.find((x) => x.id === data.editing) : null;
-  return `${head('La carte', 'Produits et prix.', 'Ajoutez, modifiez ou masquez un produit : la carte et le click & collect suivent immédiatement.')}
+  return `${head('La carte', 'Produits et prix.', 'Ajoutez, modifiez ou masquez un produit. Pour la photo d’un produit, glissez une image sur sa vignette (ou touchez-la sur téléphone).')}
     <form class="card" id="product-form">
       <header class="card__head"><h2>${p ? `Modifier « ${esc(p.name)} »` : 'Ajouter un produit'}</h2></header>
       <div class="form-grid">
@@ -253,6 +307,7 @@ function carte() {
       if (!list.length) return '';
       return `<section class="card"><header class="card__head"><h2>${esc(label)}</h2><p>${list.length} produit${list.length > 1 ? 's' : ''}</p></header>
         <ul class="rows">${list.map((x) => `<li class="row${x.available ? '' : ' is-off'}">
+          <div class="row__thumb" data-photo-slot="product:${x.id}" data-photo-label="${x.image ? 'Changer' : 'Photo'}" ${x.image ? 'data-photo-removable="1"' : ''}>${x.image ? `<img src="${esc(safeImage(x.image))}" alt="" loading="lazy">` : icon('image', 20)}</div>
           <div class="row__body"><strong>${esc(x.name)} · ${money(x.priceCents)}</strong><span>${esc(x.description)}</span></div>
           <div class="row__side">
             <label class="mini-switch" title="Disponible"><input type="checkbox" role="switch" data-toggle-product="${x.id}" ${x.available ? 'checked' : ''} aria-label="${esc(x.name)} disponible"><span class="switch" aria-hidden="true"></span></label>
@@ -292,7 +347,7 @@ function contenu() {
 
 function carrousel() {
   const slides = state.slides;
-  return `${head('Carrousel', 'Les burgers de la semaine.', 'Ajoutez une photo, changez son ordre ou supprimez-la. Format paysage conseillé, 4 Mo maximum.')}
+  return `${head('Carrousel', 'Les burgers de la semaine.', 'Ajoutez la photo du burger de la semaine. La semaine suivante, « Exposer » la retire du carrousel et la range dans l’exposition.')}
     <form class="card" id="slide-form">
       <div class="form-grid">
         <label class="field"><span>Titre</span><input name="title" required maxlength="100" placeholder="Ex. Le double bacon"></label>
@@ -300,23 +355,73 @@ function carrousel() {
       </div>
       <button class="btn btn--ink">Ajouter au carrousel</button>
     </form>
+    <div class="drop-card" data-photo-slot="slide:new" data-photo-label="Choisir la photo"><p><strong>Nouveau burger de la semaine ?</strong> Glissez sa photo ici, puis renommez-le ci-dessous.</p></div>
     <section class="card">
       ${slides.length ? `<ul class="slides-admin">${slides.map((s, i) => `<li>
-        <img src="${esc(safeImage(s.image))}" alt="" loading="lazy">
-        <div><strong>${esc(s.title)}</strong><small>Position ${i + 1}</small></div>
+        <div class="slides-admin__photo" data-photo-slot="slide:${s.id}" data-photo-label="Remplacer"><img src="${esc(safeImage(s.image))}" alt="" loading="lazy"></div>
+        <form class="slides-admin__title" data-slide-title="${s.id}"><label class="field"><span>Nom · position ${i + 1}</span><input name="title" required maxlength="100" value="${esc(s.title)}"></label><button class="btn btn--sm btn--ghost">OK</button></form>
         <div class="row__side">
           <button type="button" class="icon-btn" data-move-slide="${s.id}" data-move="up" aria-label="Monter ${esc(s.title)}" ${i === 0 ? 'disabled' : ''}>${icon('up', 18)}</button>
           <button type="button" class="icon-btn" data-move-slide="${s.id}" data-move="down" aria-label="Descendre ${esc(s.title)}" ${i === slides.length - 1 ? 'disabled' : ''}>${icon('down', 18)}</button>
+          <button type="button" class="btn btn--sm btn--ghost" data-archive-slide="${s.id}" data-title="${esc(s.title)}" title="Retirer du carrousel et ajouter à l’exposition">${icon('star', 16)}Exposer</button>
           <button type="button" class="icon-btn icon-btn--danger" data-delete-slide="${s.id}" aria-label="Supprimer ${esc(s.title)}">${icon('trash', 18)}</button>
         </div>
       </li>`).join('')}</ul>` : '<p class="muted">Le carrousel est vide : la page d’accueil n’affiche pas de photo.</p>'}
     </section>`;
 }
 
+// ---------- Exposition ----------
+
+function exposition() {
+  const list = data.exhibits;
+  return `${head('Exposition', 'Les burgers de la semaine passés.', 'Ajoutez plusieurs photos d’un coup (depuis Instagram, Facebook ou votre téléphone), puis donnez à chacune un nom et la semaine où le burger était à la carte.')}
+    <form class="card" id="expo-form">
+      <div class="form-grid">
+        <label class="field dropzone form-grid__wide"><span>${icon('image')} Choisir une ou plusieurs photos (PNG, JPEG ou WebP)</span><input name="images" type="file" accept="image/png,image/jpeg,image/webp" multiple required></label>
+        <label class="field"><span>Nom du burger <small>(facultatif)</small></span><input name="title" maxlength="100" placeholder="Ex. Le Blue Burger"></label>
+        <label class="field"><span>Semaine du <small>(facultatif)</small></span><input name="weekOf" type="date" max="${addDays(parisNow().date, 14)}"></label>
+      </div>
+      <div class="form-actions"><p class="tiny" id="expo-progress" aria-live="polite">Les photos trop lourdes sont réduites automatiquement avant l’envoi.</p><button class="btn btn--ink">Ajouter à l’exposition</button></div>
+    </form>
+    <section class="card">
+      <header class="card__head"><h2>${list.length} photo${list.length > 1 ? 's' : ''} exposée${list.length > 1 ? 's' : ''}</h2><p>Les plus récentes s’affichent en premier (selon la semaine indiquée).</p></header>
+      ${list.length ? `<ul class="expo-admin">${list.map((e) => `<li>
+        <div class="expo-admin__photo" data-photo-slot="exhibit:${e.id}" data-photo-label="Remplacer"><img src="${esc(safeImage(e.image))}" alt="" loading="lazy"></div>
+        <form class="expo-admin__form" data-exhibit-form="${e.id}">
+          <label class="field"><span>Nom</span><input name="title" maxlength="100" value="${esc(e.title)}" placeholder="Burger de la semaine"></label>
+          <label class="field"><span>Semaine du</span><input name="weekOf" type="date" value="${esc(e.weekOf || '')}"></label>
+          <div class="expo-admin__actions"><button class="btn btn--ink btn--sm">Enregistrer</button><button type="button" class="icon-btn icon-btn--danger" data-delete-exhibit="${e.id}" aria-label="Retirer de l’exposition">${icon('trash', 18)}</button></div>
+        </form>
+      </li>`).join('')}</ul>` : '<p class="muted">L’exposition est vide.</p>'}
+    </section>`;
+}
+
+// ---------- Mon compte ----------
+
+function compte() {
+  const u = state.user;
+  return `${head('Mon compte', 'Accès administrateur.', 'Changez ici le mot de passe provisoire. Une session d’administration dure 12 heures au plus.')}
+    <div class="admin-cols">
+      <form class="card stack" id="admin-password-form">
+        <header class="card__head"><h2>Mot de passe</h2><p>12 caractères au moins conseillés, sans réutiliser un mot de passe existant.</p></header>
+        <label class="field"><span>Mot de passe actuel</span><input name="currentPassword" type="password" required autocomplete="current-password"></label>
+        <label class="field"><span>Nouveau mot de passe</span><input name="newPassword" type="password" required minlength="10" maxlength="128" autocomplete="new-password"></label>
+        <label class="field"><span>Confirmer le nouveau mot de passe</span><input name="confirmPassword" type="password" required minlength="10" maxlength="128" autocomplete="new-password"></label>
+        <button class="btn btn--ink">Changer le mot de passe</button>
+      </form>
+      <form class="card stack" id="admin-profile-form">
+        <header class="card__head"><h2>Identité</h2><p>Identifiant de connexion : <strong>${esc(u.email)}</strong></p></header>
+        <label class="field"><span>Nom affiché</span><input name="name" required minlength="2" maxlength="80" value="${esc(u.name)}"></label>
+        <button class="btn btn--ink">Enregistrer</button>
+        <p class="tiny">Changer l’adresse de connexion se fait avec <code>npm run admin:remote</code> (voir le README).</p>
+      </form>
+    </div>`;
+}
+
 // ---------- Rendu ----------
 
 function sectionHtml() {
-  return { '': dashboard, clients, creneaux, caisse, carte, contenu, carrousel }[data.section]();
+  return { '': dashboard, clients, creneaux, caisse, carte, contenu, carrousel, exposition, compte }[data.section]();
 }
 
 function layout() {
@@ -398,6 +503,27 @@ export function mount(root) {
     if (period) { data.period = period.dataset.period; return run(null, async () => {}); }
     const customer = t.closest('[data-customer]');
     if (customer) return run(customer, () => api(`/api/admin/customers/${customer.dataset.customer}`, { method: 'PATCH', body: { verified: customer.dataset.verified === 'true' } }), 'Compte client mis à jour.');
+    const chiftAction = t.closest('[data-chift]');
+    if (chiftAction) {
+      return busy(chiftAction, async () => {
+        try {
+          if (chiftAction.dataset.chift === 'clear') {
+            if (!(await ask({ title: 'Effacer les secrets Chift ?', message: 'Le Client Secret et le secret du webhook seront supprimés du site. La synchronisation s’arrête.', confirmLabel: 'Effacer', danger: true }))) return;
+            const c = data.chift.config;
+            await api('/api/admin/chift', { method: 'PATCH', body: { ...c, enabled: false, clearSecrets: true } });
+            toast('Secrets Chift effacés.');
+          } else if (chiftAction.dataset.chift === 'test') {
+            const r = await api('/api/admin/chift/test', { method: 'POST' });
+            data.chiftLocations = r.locations;
+            toast(`Connexion Chift réussie : ${r.locations.length} point(s) de vente trouvé(s).`);
+          } else {
+            const r = await api('/api/admin/chift/sync', { method: 'POST' });
+            toast(`Synchronisation faite : ${r.orders} ticket(s) du jour sur ${r.slots} créneau(x).`);
+          }
+        } catch (e) { toast(e.message, 'error'); }
+        await refresh();
+      });
+    }
     const reset = t.closest('[data-reset-password]');
     if (reset) {
       if (!(await ask({ title: `Mot de passe provisoire pour ${reset.dataset.name} ?`, message: 'L’ancien mot de passe ne fonctionnera plus et le client sera déconnecté de ses appareils.', confirmLabel: 'Générer' }))) return;
@@ -426,6 +552,16 @@ export function mount(root) {
     }
     const move = t.closest('[data-move-slide]');
     if (move) return run(move, () => api(`/api/admin/carousel/${move.dataset.moveSlide}`, { method: 'PATCH', body: { move: move.dataset.move } }));
+    const archive = t.closest('[data-archive-slide]');
+    if (archive) {
+      if (!(await ask({ title: `Exposer « ${archive.dataset.title} » ?`, message: 'La photo quitte le carrousel de l’accueil et rejoint l’exposition, datée de cette semaine (modifiable ensuite).', confirmLabel: 'Exposer' }))) return;
+      return run(archive, () => api(`/api/admin/carousel/${archive.dataset.archiveSlide}/archive`, { method: 'POST', body: {} }), 'Burger ajouté à l’exposition.');
+    }
+    const delExhibit = t.closest('[data-delete-exhibit]');
+    if (delExhibit) {
+      if (!(await ask({ title: 'Retirer cette photo de l’exposition ?', confirmLabel: 'Retirer', danger: true }))) return;
+      return run(delExhibit, () => api(`/api/admin/exhibits/${delExhibit.dataset.deleteExhibit}`, { method: 'DELETE' }), 'Photo retirée de l’exposition.');
+    }
     const delSlide = t.closest('[data-delete-slide]');
     if (delSlide) {
       if (!(await ask({ title: 'Supprimer cette photo du carrousel ?', confirmLabel: 'Supprimer', danger: true }))) return;
@@ -492,6 +628,28 @@ export function mount(root) {
     if (form.id === 'block-form') {
       return run(button, () => api('/api/admin/blocks', { method: 'POST', body: { date: fd.get('date'), time: fd.get('time') || null, kind: fd.get('kind'), reason: fd.get('reason') } }), 'Fermeture enregistrée.');
     }
+    if (form.id === 'chift-form') {
+      return run(button, () => api('/api/admin/chift', { method: 'PATCH', body: {
+        enabled: fd.has('enabled'), accountId: fd.get('accountId'), clientId: fd.get('clientId'), clientSecret: fd.get('clientSecret'),
+        consumerId: fd.get('consumerId'), locationId: fd.get('locationId') || '', webhookSecret: fd.get('webhookSecret'),
+      } }), 'Réglages Chift enregistrés.');
+    }
+    if (form.dataset.slideTitle) {
+      return run(button, () => api(`/api/admin/carousel/${form.dataset.slideTitle}`, { method: 'PATCH', body: { title: fd.get('title') } }), 'Nom du burger enregistré.');
+    }
+    if (form.id === 'admin-password-form') {
+      if (fd.get('newPassword') !== fd.get('confirmPassword')) return toast('Les deux nouveaux mots de passe ne sont pas identiques.', 'error');
+      return busy(button, async () => {
+        try {
+          await api('/api/me/password', { method: 'PATCH', body: { currentPassword: fd.get('currentPassword'), newPassword: fd.get('newPassword') } });
+          form.reset();
+          toast('Mot de passe changé. Les autres appareils sont déconnectés.');
+        } catch (e) { toast(e.message, 'error'); }
+      });
+    }
+    if (form.id === 'admin-profile-form') {
+      return run(button, async () => { state.user = (await api('/api/me', { method: 'PATCH', body: { name: fd.get('name') } })).user; }, 'Nom enregistré.');
+    }
     if (form.id === 'caisse-form') {
       return run(button, () => api('/api/admin/caisse', { method: 'PATCH', body: {
         enabled: fd.has('enabled'), reservationThreshold: Number(fd.get('reservationThreshold')), coversThreshold: Number(fd.get('coversThreshold')),
@@ -510,9 +668,31 @@ export function mount(root) {
       return run(button, () => api('/api/admin/content', { method: 'PATCH', body: Object.fromEntries(fd) }), 'Contenu du site mis à jour.');
     }
     if (form.id === 'slide-form') {
-      const file = fd.get('image');
-      if (file && file.size > 4 * 1024 * 1024) return toast('La photo dépasse 4 Mo.', 'error');
-      return run(button, () => api('/api/admin/carousel', { method: 'POST', body: fd }), 'Photo ajoutée au carrousel.');
+      return run(button, async () => {
+        fd.set('image', await shrinkImage(fd.get('image')));
+        await api('/api/admin/carousel', { method: 'POST', body: fd });
+      }, 'Photo ajoutée au carrousel.');
+    }
+    if (form.id === 'expo-form') {
+      const files = fd.getAll('images').filter((f) => f && f.size);
+      if (!files.length) return toast('Choisissez au moins une photo.', 'error');
+      const progress = $('#expo-progress', root);
+      let done = 0;
+      const failed = [];
+      return run(button, async () => {
+        for (const file of files) {
+          progress.textContent = `Envoi ${done + failed.length + 1} / ${files.length}…`;
+          const one = new FormData();
+          one.set('image', await shrinkImage(file));
+          one.set('title', fd.get('title') || '');
+          one.set('weekOf', fd.get('weekOf') || '');
+          try { await api('/api/admin/exhibits', { method: 'POST', body: one }); done++; } catch (e) { failed.push(`${file.name} : ${e.message}`); }
+        }
+        if (failed.length) toast(`${failed.length} photo(s) refusée(s) : ${failed.join(' · ')}`, 'error');
+      }, `${files.length > 1 ? 'Photos ajoutées' : 'Photo ajoutée'} à l’exposition.`);
+    }
+    if (form.dataset.exhibitForm) {
+      return run(button, () => api(`/api/admin/exhibits/${form.dataset.exhibitForm}`, { method: 'PATCH', body: { title: fd.get('title'), weekOf: fd.get('weekOf') || null } }), 'Photo mise à jour.');
     }
   });
 }
