@@ -1,105 +1,159 @@
-// Page d'accueil : à la une, carte, click & collect, réservation, le resto.
+// Page d'accueil : à la une, carte, click & collect, réservation, exposition, le resto.
 
 import { $, $$, esc, money, safeImage, parisNow, addDays, weekdayOf, DAY_NAMES, DAY_SHORT, dateLong, slotLabel, hourLabel, toMinutes, icon, toast, busy } from '../util.js';
 import { api } from '../api.js';
 import { state, menuGroups, gourmandProduct } from '../store.js';
 
-const order = { basket: new Map(), gourmand: new Set(), group: null, date: '', time: '', slots: undefined };
+// ---------- État de la page ----------
+
+const BASKET_KEY = 'pr29_panier';
+const order = { basket: new Map(), gourmand: new Set(), group: null, date: '', time: '', slots: undefined, restored: false };
 const booking = { guests: 2, date: '', time: '', slots: undefined };
 let menuGroup = null;
+let menuQuery = '';
 let carouselIndex = 0;
 let carouselTimer = null;
+let liveTimer = null;
 
 const telHref = () => 'tel:' + (state.content.phone || '').replace(/[^\d+]/g, '');
+const mapsHref = () => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(`${state.content.restaurantName} ${state.content.address}`);
 const canBook = () => state.user?.role === 'customer' && state.user.verified;
 const isAdmin = () => state.user?.role === 'admin';
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const normalize = (value) => String(value || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+// Panier conservé sur l'appareil : un rechargement de page ne le vide pas.
+function restoreBasket() {
+  if (order.restored) return;
+  order.restored = true;
+  try {
+    const saved = JSON.parse(localStorage.getItem(BASKET_KEY) || 'null');
+    if (!saved) return;
+    for (const [id, qty] of Object.entries(saved.items || {})) {
+      if (state.products.some((p) => p.id === id) && Number.isInteger(qty) && qty > 0 && qty <= 12) order.basket.set(id, qty);
+    }
+    for (const id of saved.gourmand || []) if (order.basket.has(id)) order.gourmand.add(id);
+  } catch { /* panier non restauré */ }
+}
+function saveBasket() {
+  try {
+    if (!order.basket.size) localStorage.removeItem(BASKET_KEY);
+    else localStorage.setItem(BASKET_KEY, JSON.stringify({ items: Object.fromEntries(order.basket), gourmand: [...order.gourmand] }));
+  } catch { /* panier non mémorisé */ }
+  document.dispatchEvent(new CustomEvent('basket:change', { detail: basketCount() }));
+}
+export const basketCount = () => [...order.basket.values()].reduce((s, q) => s + q, 0);
 
 // ---------- Horaires ----------
 
-function isClosedOn(date) {
-  return state.services.closures.some((c) => c.date === date);
-}
+const isClosedOn = (date) => state.services.closures.some((c) => c.date === date);
+const isOpenDay = (date) => state.services.hours.openWeekdays.includes(weekdayOf(date)) && !isClosedOn(date);
+const servicesOf = (h) => [[h.lunchStartMinutes, h.lunchEndMinutes], [h.dinnerStartMinutes, h.dinnerEndMinutes]];
 
 function openDays(count = 10) {
-  const { hours } = state.services;
   const days = [];
   const today = parisNow().date;
   for (let i = 0; i < 60 && days.length < count; i++) {
     const date = addDays(today, i);
-    if (hours.openWeekdays.includes(weekdayOf(date)) && !isClosedOn(date)) days.push(date);
+    if (isOpenDay(date)) days.push(date);
   }
   return days;
 }
 
+const duration = (minutes) => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${String(minutes % 60).padStart(2, '0')}` : ''}`);
+
+// État d'ouverture en direct, avec compte à rebours quand c'est utile.
 export function openStatus() {
-  const { hours } = state.services;
+  const h = state.services.hours;
   const now = parisNow();
-  const services = [[hours.lunchStartMinutes, hours.lunchEndMinutes], [hours.dinnerStartMinutes, hours.dinnerEndMinutes]];
-  if (hours.openWeekdays.includes(now.weekday) && !isClosedOn(now.date)) {
-    for (const [start, end] of services) {
-      if (now.minutes >= start && now.minutes < end) return { open: true, text: `Ouvert · jusqu’à ${hourLabel(end)}` };
-      if (now.minutes < start) return { open: false, text: `Fermé · ouvre à ${hourLabel(start)}` };
+  if (isOpenDay(now.date)) {
+    for (const [start, end] of servicesOf(h)) {
+      if (now.minutes >= start && now.minutes < end) {
+        const left = end - now.minutes;
+        return { open: true, text: left <= 60 ? `Ouvert · ferme dans ${duration(left)}` : `Ouvert jusqu’à ${hourLabel(end)}` };
+      }
+      if (now.minutes < start) {
+        const wait = start - now.minutes;
+        return { open: false, soon: wait <= 60, text: wait <= 60 ? `Ouvre dans ${duration(wait)}` : `Fermé · ouvre à ${hourLabel(start)}` };
+      }
     }
   }
-  for (let d = 1; d <= 21; d++) {
+  for (let d = 1; d <= 30; d++) {
     const date = addDays(now.date, d);
-    if (hours.openWeekdays.includes(weekdayOf(date)) && !isClosedOn(date)) {
-      return { open: false, text: `Fermé · réouverture ${d === 1 ? 'demain' : DAY_NAMES[weekdayOf(date)]} à ${hourLabel(hours.lunchStartMinutes)}` };
-    }
+    if (isOpenDay(date)) return { open: false, text: `Fermé · réouverture ${d === 1 ? 'demain' : DAY_NAMES[weekdayOf(date)]} à ${hourLabel(h.lunchStartMinutes)}` };
   }
   return { open: false, text: 'Fermé pour le moment' };
 }
 
 function todayHours() {
-  const { hours } = state.services;
+  const h = state.services.hours;
   const now = parisNow();
   if (isClosedOn(now.date)) return 'Fermeture exceptionnelle';
-  if (!hours.openWeekdays.includes(now.weekday)) return 'Fermé aujourd’hui';
-  return `Midi ${hourLabel(hours.lunchStartMinutes)}–${hourLabel(hours.lunchEndMinutes)} · Soir ${hourLabel(hours.dinnerStartMinutes)}–${hourLabel(hours.dinnerEndMinutes)}`;
+  if (!h.openWeekdays.includes(now.weekday)) return 'Fermé aujourd’hui';
+  return servicesOf(h).map(([a, b]) => `${hourLabel(a)}–${hourLabel(b)}`).join(' · ');
 }
 
-// ---------- Éléments de mise en page ----------
-
-// Titre de section : surtitre, titre (dernier segment en italique doré), filet orné, texte.
-function sectionTitle(kicker, title, text, { center = true, accent = null } = {}) {
-  const t = accent ? `${esc(title)} <em>${esc(accent)}</em>` : esc(title);
-  return `<header class="section-title${center ? ' section-title--center' : ''}" data-reveal>
-    <p class="kicker">${esc(kicker)}</p>
-    <h2 class="display-2">${t}</h2>
-    <div class="ornament" aria-hidden="true"><span></span><i>✦</i><span></span></div>
-    ${text ? `<p class="section-title__text">${esc(text)}</p>` : ''}
-  </header>`;
+function liveChip(extra = '') {
+  const s = openStatus();
+  return `<p class="live${s.open ? ' is-open' : ''}${s.soon ? ' is-soon' : ''} ${extra}" data-live><span class="live__dot" aria-hidden="true"></span><span>${esc(s.text)}</span></p>`;
 }
 
-function stamp() {
-  const town = (state.content.town || '').toUpperCase();
-  return `<div class="stamp" aria-hidden="true">
-    <svg viewBox="0 0 200 200"><defs><path id="stamp-path" d="M100,100 m-76,0 a76,76 0 1,1 152,0 a76,76 0 1,1 -152,0"/></defs>
-      <text><textPath href="#stamp-path" textLength="470">BURGERS MAISON ✦ ${esc(town)} ✦ DEPUIS 2015 ✦</textPath></text></svg>
-    <img src="/brand/logo-rond.webp" alt="" width="84" height="84">
-  </div>`;
-}
-
-const MARQUEE = ['Burgers maison', 'Pain bio', 'Frites maison', 'Producteurs locaux', 'Sur place', 'À emporter', 'Pays fouesnantais'];
-function marquee() {
-  const run = MARQUEE.map((w) => `<span>${esc(w)}</span><i>✦</i>`).join('');
-  return `<div class="marquee" aria-hidden="true"><div class="marquee__track">${run}${run}${run}</div></div>`;
-}
-
-// ---------- À la une ----------
+// ---------- Petits éléments ----------
 
 function accentTitle(title) {
   const words = String(title).trim().split(/\s+/);
   if (words.length < 3) return esc(title);
   const last = words.pop();
-  return `${esc(words.join(' '))} <em>${esc(last)}</em>`;
+  return `${esc(words.join(' '))} <em class="squiggle">${esc(last)}<svg viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden="true"><path d="M3 9c30-6 58 4 92-1s70-6 102 1" /></svg></em>`;
 }
 
-function closureBar() {
-  const soon = state.services.closures.filter((c) => c.date <= addDays(parisNow().date, 7));
-  if (!soon.length) return '';
-  return `<div class="notice-bar">${icon('calendar', 18)}<p>${soon.map((c) => `Fermeture exceptionnelle ${esc(dateLong(c.date))}${c.reason ? ` · ${esc(c.reason)}` : ''}`).join('<br>')}</p></div>`;
+function sectionHead(kicker, title, accent, text, align = '') {
+  return `<header class="section__head ${align}" data-reveal>
+    <p class="kicker">${esc(kicker)}</p>
+    <h2 class="title">${esc(title)}${accent ? ` <em>${esc(accent)}</em>` : ''}</h2>
+    ${text ? `<p class="section__lead">${esc(text)}</p>` : ''}
+  </header>`;
 }
+
+function gate(kind) {
+  const u = state.user;
+  const action = kind === 'order' ? 'commander' : 'réserver';
+  if (!u) return `<div class="gate">${icon('lock')}<p>Pour ${action}, <a href="/connexion">connectez-vous ou créez un compte</a>. Le numéro de téléphone est obligatoire.</p></div>`;
+  if (u.role === 'admin') return `<div class="gate">${icon('user')}<p>Vous êtes connecté en administrateur. <a href="/admin">Ouvrir le tableau de bord</a>.</p></div>`;
+  if (!u.verified) return `<div class="gate gate--warn">${icon('clock')}<p>Bonjour ${esc(u.name)}. Le restaurant doit d’abord valider votre compte avant de débloquer les créneaux.</p></div>`;
+  return `<div class="gate gate--ok">${icon('check')}<p>Bonjour ${esc(u.name)}, votre compte est vérifié : les créneaux sont prêts.</p></div>`;
+}
+
+function closedCard(id, iconName, kicker, title, message) {
+  // Le message vient de l'admin : on ajoute le point final s'il a été oublié.
+  const text = String(message).trim().replace(/([^.!?…])$/, '$1.');
+  return `<section class="section" id="${id}"><div class="wrap"><div class="closed" data-reveal>
+    <span class="closed__icon">${icon(iconName, 26)}</span>
+    <div><p class="kicker">${esc(kicker)}</p><h2 class="title">${esc(title)}</h2><p>${esc(text)} Vous pouvez toujours nous appeler au <a href="${telHref()}">${esc(state.content.phone)}</a>.</p></div>
+  </div></div></section>`;
+}
+
+// Événement à ajouter à l'agenda (.ics), pour un retrait ou une table.
+function calendarFile({ title, date, time, minutes, description }) {
+  const stamp = (d, t) => `${d.replace(/-/g, '')}T${t.replace(':', '')}00`;
+  const end = toMinutes(time) + minutes;
+  const endTime = `${String(Math.floor(end / 60) % 24).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+  const clean = (v) => String(v).replace(/[\\;,]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
+  const now = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Le P\'tit Resto 29//FR', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
+    `UID:${crypto.randomUUID?.() || Date.now()}@leptitresto29`, `DTSTAMP:${now}`,
+    `DTSTART;TZID=Europe/Paris:${stamp(date, time)}`, `DTEND;TZID=Europe/Paris:${stamp(date, endTime)}`,
+    `SUMMARY:${clean(title)}`, `LOCATION:${clean(`${state.content.restaurantName}, ${state.content.address}`)}`, `DESCRIPTION:${clean(description)}`,
+    'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+}
+function downloadCalendar(event) {
+  const url = URL.createObjectURL(new Blob([calendarFile(event)], { type: 'text/calendar;charset=utf-8' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: 'le-ptit-resto-29.ics' });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// ---------- À la une ----------
 
 function carouselHtml() {
   const slides = state.slides.filter((s) => safeImage(s.image));
@@ -109,8 +163,8 @@ function carouselHtml() {
   return `<div class="carousel" aria-roledescription="carrousel" aria-label="Les burgers de la semaine">
     ${addZone}
     ${slides.map((s, i) => `<figure class="carousel__slide${i === carouselIndex ? ' is-active' : ''}" aria-hidden="${i !== carouselIndex}" data-photo-slot="slide:${s.id}" data-photo-label="Remplacer ce burger">
-      <img src="${esc(safeImage(s.image))}" alt="${esc(s.title)}" ${i ? 'loading="lazy"' : 'fetchpriority="high"'}>
-      <figcaption><span class="kicker">Burger de la semaine</span><strong>${esc(s.title)}</strong></figcaption>
+      <img src="${esc(safeImage(s.image))}" alt="${esc(s.title)}" ${i ? 'loading="lazy"' : 'fetchpriority="high"'} decoding="async">
+      <figcaption><span>Burger de la semaine</span><strong>${esc(s.title)}</strong></figcaption>
     </figure>`).join('')}
     ${slides.length > 1 ? `<div class="carousel__nav">
       <button type="button" class="round-btn" data-carousel="prev" aria-label="Photo précédente">${icon('left')}</button>
@@ -120,41 +174,54 @@ function carouselHtml() {
   </div>`;
 }
 
+function sticker() {
+  const town = (state.content.town || '').toUpperCase();
+  return `<div class="sticker" aria-hidden="true">
+    <svg viewBox="0 0 200 200"><defs><path id="sticker-path" d="M100,100 m-74,0 a74,74 0 1,1 148,0 a74,74 0 1,1 -148,0"/></defs>
+      <text><textPath href="#sticker-path" textLength="458">FAIT MAISON ✦ ${esc(town)} ✦ DEPUIS 2015 ✦</textPath></text></svg>
+    <img src="/brand/logo-rond.webp" alt="" width="70" height="70">
+  </div>`;
+}
+
 function hero() {
   const c = state.content;
   const s = state.services;
-  const status = openStatus();
-  const mapUrl = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(`${c.restaurantName} ${c.address}`);
-  return `<section class="hero2" id="top">
-    <div class="hero2__glow" aria-hidden="true"></div>
-    <div class="wrap hero2__grid">
-      <div class="hero2__copy">
-        <p class="kicker" data-reveal>${esc(c.heroEyebrow)}</p>
-        <h1 class="display" data-reveal>${accentTitle(c.heroTitle)}</h1>
-        <p class="hero2__lead" data-reveal>${esc(c.heroText)}</p>
-        <div class="hero2__cta" data-reveal>
-          ${s.clickCollect.enabled
-            ? `<a class="btn btn--gold btn--lg" href="#commander">${icon('bag')}Commander à emporter</a>`
-            : `<a class="btn btn--gold btn--lg" href="#carte">${icon('book')}Découvrir la carte</a>`}
-          ${s.reservations.enabled ? `<a class="btn btn--line btn--lg" href="#reserver">${icon('calendar')}Réserver une table</a>` : ''}
-        </div>
-        <p class="status-pill status-pill--dark${status.open ? ' is-open' : ''}" data-reveal><span class="dot" aria-hidden="true"></span>${esc(status.text)}</p>
-      </div>
-      <div class="hero2__visual" data-reveal>
-        <div class="arch"><div class="arch__inner">${carouselHtml()}</div></div>
-        ${stamp()}
-      </div>
-    </div>
+  return `<section class="hero" id="top">
     <div class="wrap">
-      <dl class="infobar2" data-reveal>
-        <div><dt>${icon('clock', 18)}Aujourd’hui</dt><dd>${esc(todayHours())}</dd></div>
-        <div><dt>${icon('calendar', 18)}Horaires</dt><dd>${esc(c.openingHours)}</dd></div>
-        <div><dt>${icon('pin', 18)}Adresse</dt><dd><a href="${esc(mapUrl)}" target="_blank" rel="noopener">${esc(c.address)}</a></dd></div>
-        <div><dt>${icon('phone', 18)}Réserver ou commander</dt><dd><a class="infobar2__phone" href="${telHref()}">${esc(c.phone)}</a></dd></div>
-      </dl>
+      <div class="hero__card">
+        <div class="hero__text">
+          <p class="kicker" data-reveal>${esc(c.heroEyebrow)}</p>
+          <h1 class="hero__title" data-reveal>${accentTitle(c.heroTitle)}</h1>
+          <p class="hero__lead" data-reveal>${esc(c.heroText)}</p>
+          <div class="hero__cta" data-reveal>
+            ${s.clickCollect.enabled
+              ? `<a class="btn btn--gold btn--lg" href="#commander">${icon('bag')}Commander à emporter</a>`
+              : `<a class="btn btn--gold btn--lg" href="#carte">${icon('book')}Découvrir la carte</a>`}
+            ${s.reservations.enabled ? `<a class="btn btn--glass btn--lg" href="#reserver">${icon('calendar')}Réserver une table</a>` : ''}
+          </div>
+          <div data-reveal>${liveChip('live--dark')}</div>
+        </div>
+        <div class="hero__media" data-reveal>${carouselHtml()}${sticker()}</div>
+      </div>
+      <ul class="quick" role="list">
+        <li class="quick__item" data-reveal><span class="quick__icon">${icon('clock')}</span><div><small>Aujourd’hui</small><strong data-today>${esc(todayHours())}</strong></div></li>
+        <li class="quick__item" data-reveal><span class="quick__icon">${icon('pin')}</span><div><small>Adresse</small><strong>${esc(c.address)}</strong></div><a class="quick__action" href="${esc(mapsHref())}" target="_blank" rel="noopener">Itinéraire ${icon('external', 14)}</a></li>
+        <li class="quick__item" data-reveal><span class="quick__icon">${icon('phone')}</span><div><small>Réserver ou commander</small><strong>${esc(c.phone)}</strong></div><a class="quick__action" href="${telHref()}">Appeler</a></li>
+      </ul>
     </div>
-  </section>
-  ${marquee()}`;
+  </section>`;
+}
+
+const MARQUEE = ['Burgers maison', 'Pain bio', 'Frites maison', 'Producteurs locaux', 'Sur place', 'À emporter', 'Depuis 2015'];
+function marquee() {
+  const run = MARQUEE.map((w) => `<span>${esc(w)}</span><i>✦</i>`).join('');
+  return `<div class="marquee" aria-hidden="true"><div class="marquee__track">${run}${run}${run}</div></div>`;
+}
+
+function closureBar() {
+  const soon = state.services.closures.filter((c) => c.date <= addDays(parisNow().date, 7));
+  if (!soon.length) return '';
+  return `<div class="notice">${icon('calendar', 18)}<p>${soon.map((c) => `Fermeture exceptionnelle ${esc(dateLong(c.date))}${c.reason ? ` · ${esc(c.reason)}` : ''}`).join('<br>')}</p></div>`;
 }
 
 // ---------- La carte ----------
@@ -164,14 +231,29 @@ function gourmandNote() {
   return g ? `<p class="footnote">* Option Gourmand : ajoutez un supplément de poulet ou de bœuf à votre burger (+${money(g.priceCents)}).</p>` : '';
 }
 
-function menuPanel(group) {
-  return `<header class="menu-card__head"><p class="kicker">${esc(group.eyebrow)}</p><h3>${esc(group.title)}</h3><div class="ornament ornament--small" aria-hidden="true"><span></span><i>✦</i><span></span></div></header>
-    <div class="dishes">${group.products.map((p) => `<article class="dish${p.image ? ' dish--photo' : ''}">
-      ${p.image || isAdmin() ? `<div class="dish__photo${p.image ? '' : ' photo-only'}" data-photo-slot="product:${p.id}" data-photo-label="${p.image ? 'Changer' : 'Ajouter une photo'}" ${p.image ? 'data-photo-removable="1"' : ''}>${p.image ? `<img src="${esc(safeImage(p.image))}" alt="${esc(p.name)}" loading="lazy">` : icon('image', 22)}</div>` : ''}
-      <div class="dish__line"><h4>${esc(p.name)}${group.gourmand ? '<sup aria-label="Option Gourmand disponible">*</sup>' : ''}</h4><span class="dish__leader" aria-hidden="true"></span><span class="dish__price">${money(p.priceCents)}</span></div>
+function dishHtml(p, gourmand) {
+  const photo = p.image || isAdmin();
+  return `<article class="dish${p.image ? ' dish--photo' : ''}">
+    ${photo ? `<div class="dish__photo${p.image ? '' : ' photo-only'}" data-photo-slot="product:${p.id}" data-photo-label="${p.image ? 'Changer' : 'Ajouter une photo'}" ${p.image ? 'data-photo-removable="1"' : ''}>${p.image ? `<img src="${esc(safeImage(p.image))}" alt="${esc(p.name)}" loading="lazy" decoding="async">` : icon('image', 22)}</div>` : ''}
+    <div class="dish__body">
+      <div class="dish__line"><h4>${esc(p.name)}${gourmand ? '<sup aria-label="Option Gourmand disponible">*</sup>' : ''}</h4><span class="dish__price">${money(p.priceCents)}</span></div>
       <p>${esc(p.description)}</p>
-    </article>`).join('')}</div>
+    </div>
+  </article>`;
+}
+
+function menuPanel(group) {
+  return `<div class="menu__head"><h3>${esc(group.title)}</h3><span>${esc(group.eyebrow)}</span></div>
+    <div class="dishes">${group.products.map((p) => dishHtml(p, group.gourmand)).join('')}</div>
     ${group.gourmand ? gourmandNote() : ''}`;
+}
+
+function searchPanel(query) {
+  const q = normalize(query);
+  const hits = menuGroups().flatMap((g) => g.products.filter((p) => normalize(`${p.name} ${p.description}`).includes(q)).map((p) => ({ p, g })));
+  if (!hits.length) return `<div class="menu__empty">${icon('search', 28)}<p>Aucun produit ne correspond à « ${esc(query)} ».</p><button type="button" class="btn btn--ghost btn--sm" data-clear-search>Effacer la recherche</button></div>`;
+  return `<div class="menu__head"><h3>${hits.length} résultat${hits.length > 1 ? 's' : ''}</h3><span>pour « ${esc(query)} »</span></div>
+    <div class="dishes">${hits.map(({ p, g }) => dishHtml(p, g.gourmand)).join('')}</div>`;
 }
 
 function tabs(groups, current, attr, label) {
@@ -182,36 +264,38 @@ function carte() {
   const groups = menuGroups();
   if (!groups.length) return '';
   if (!groups.some((g) => g.id === menuGroup)) menuGroup = groups[0].id;
-  return `<section class="section section--paper carte2" id="carte">
+  return `<section class="section" id="carte">
     <div class="wrap">
-      ${sectionTitle('La carte', 'La vraie carte du', 'Choisissez une famille pour explorer la carte, sans faire défiler une liste interminable.', { accent: 'P’tit Resto.' })}
-      ${tabs(groups, menuGroup, 'data-menu-tab', 'Familles de la carte')}
-      <div class="menu-card" id="menu-panel" role="tabpanel" data-reveal>${menuPanel(groups.find((g) => g.id === menuGroup))}</div>
+      ${sectionHead('La carte', 'La vraie carte du', 'P’tit Resto.', 'Choisissez une famille ou cherchez un ingrédient : tout est fait maison.', 'section__head--split')}
+      <div class="menu-tools" data-reveal>
+        <label class="search">${icon('search', 18)}<span class="sr-only">Rechercher dans la carte</span>
+          <input type="search" id="menu-search" placeholder="Rechercher : cheddar, poulet, chèvre…" autocomplete="off" value="${esc(menuQuery)}"><kbd aria-hidden="true">/</kbd></label>
+      </div>
+      <div ${menuQuery ? 'hidden' : ''} data-menu-tabs>${tabs(groups, menuGroup, 'data-menu-tab', 'Familles de la carte')}</div>
+      <div class="menu" id="menu-panel" role="tabpanel" aria-live="polite">${menuQuery ? searchPanel(menuQuery) : menuPanel(groups.find((g) => g.id === menuGroup))}</div>
     </div>
   </section>`;
 }
 
-// ---------- Choix du jour et du créneau ----------
-
-function gate(kind) {
-  const u = state.user;
-  const action = kind === 'order' ? 'commander' : 'réserver';
-  if (!u) return `<div class="gate">${icon('lock')}<p>Pour ${action}, <a href="/connexion">connectez-vous ou créez un compte</a>. Le numéro de téléphone est obligatoire.</p></div>`;
-  if (u.role === 'admin') return `<div class="gate">${icon('user')}<p>Vous êtes connecté en administrateur. <a href="/admin">Ouvrir le tableau de bord</a>.</p></div>`;
-  if (!u.verified) return `<div class="gate gate--warn">${icon('clock')}<p>Bonjour ${esc(u.name)}. Le restaurant doit d’abord valider votre compte avant de débloquer les créneaux.</p></div>`;
-  return `<div class="gate gate--ok">${icon('check')}<p>Bonjour ${esc(u.name)}, votre compte est vérifié : les créneaux disponibles sont prêts.</p></div>`;
+function swapPanel(html) {
+  const panel = $('#menu-panel');
+  if (!panel) return;
+  const apply = () => { panel.innerHTML = html; };
+  if (document.startViewTransition && !reducedMotion()) document.startViewTransition(apply); else apply();
 }
+
+// ---------- Jours et créneaux ----------
 
 function dayChips(kind, st) {
   const today = parisNow().date;
   const days = openDays(10);
   const other = st.date && !days.includes(st.date);
-  return `<div class="day-chips" data-days="${kind}">
+  return `<div class="days" data-days="${kind}">
     ${days.map((date) => {
-      const label = date === today ? 'Aujourd’hui' : date === addDays(today, 1) ? 'Demain' : DAY_SHORT[weekdayOf(date)];
-      return `<button type="button" class="day-chip" data-day="${date}" aria-pressed="${st.date === date}"><span>${label}</span><strong>${Number(date.slice(8))}</strong><small>${esc(new Intl.DateTimeFormat('fr-FR', { month: 'short', timeZone: 'UTC' }).format(new Date(date + 'T12:00:00Z')))}</small></button>`;
+      const label = date === today ? 'Auj.' : date === addDays(today, 1) ? 'Demain' : DAY_SHORT[weekdayOf(date)];
+      return `<button type="button" class="day" data-day="${date}" aria-pressed="${st.date === date}" aria-label="${esc(dateLong(date))}"><span>${label}</span><strong>${Number(date.slice(8))}</strong><small>${esc(new Intl.DateTimeFormat('fr-FR', { month: 'short', timeZone: 'UTC' }).format(new Date(date + 'T12:00:00Z')))}</small></button>`;
     }).join('')}
-    <label class="day-chip day-chip--other${other ? ' is-on' : ''}"><span>Autre</span>${icon('calendar', 18)}<input type="date" data-day-input="${kind}" min="${today}" max="${addDays(today, 90)}" value="${other ? st.date : ''}" aria-label="Choisir une autre date"></label>
+    <label class="day day--other${other ? ' is-on' : ''}"><span>Autre</span>${icon('calendar', 18)}<input type="date" data-day-input="${kind}" min="${today}" max="${addDays(today, 90)}" value="${other ? st.date : ''}" aria-label="Choisir une autre date"></label>
   </div>`;
 }
 
@@ -219,13 +303,16 @@ function slotChips(st) {
   if (!state.user) return '<p class="hint">Connectez-vous pour voir les créneaux disponibles.</p>';
   if (!canBook()) return '<p class="hint">Les créneaux s’affichent dès que votre compte client est validé.</p>';
   if (!st.date) return '<p class="hint">Choisissez d’abord un jour.</p>';
-  if (st.slots === null) return '<p class="hint">Chargement des créneaux…</p>';
+  if (st.slots === null) return `<div class="slots slots--loading" aria-label="Chargement des créneaux">${'<span class="skeleton"></span>'.repeat(6)}</div>`;
   if (!st.slots?.length) return `<p class="hint">Aucun créneau le ${esc(dateLong(st.date))} : le restaurant est fermé ce jour-là.</p>`;
   const dinner = state.services.hours.dinnerStartMinutes;
   const groups = [['Midi', st.slots.filter((s) => toMinutes(s.time) < dinner)], ['Soir', st.slots.filter((s) => toMinutes(s.time) >= dinner)]].filter(([, list]) => list.length);
   const none = !st.slots.some((s) => s.available);
-  return `${groups.map(([label, list]) => `<div class="slot-group"><span class="slot-group__label">${label}</span><div class="slot-row">${list.map((s) => `<button type="button" class="slot-chip" data-slot="${s.time}" aria-pressed="${st.time === s.time}" ${s.available ? '' : 'disabled'}>${s.time.replace(':', 'h')}${s.available ? '' : `<small>${esc(s.reason || 'complet')}</small>`}</button>`).join('')}</div></div>`).join('')}
-    ${none ? `<p class="hint">Plus aucun créneau libre ce jour-là. Essayez un autre jour.</p>` : ''}`;
+  return `${groups.map(([label, list]) => `<div class="slots"><span class="slots__label">${label}</span><div class="slots__row">${list.map((s) => {
+    const note = s.available ? (s.left <= 2 ? `<small class="slot__left">${s.left === 1 ? 'Dernière place' : `Plus que ${s.left}`}</small>` : '') : `<small>${esc(s.reason || 'complet')}</small>`;
+    return `<button type="button" class="slot${s.available && s.left <= 2 ? ' slot--few' : ''}" data-slot="${s.time}" aria-pressed="${st.time === s.time}" ${s.available ? '' : 'disabled'}>${s.time.replace(':', 'h')}${note}</button>`;
+  }).join('')}</div></div>`).join('')}
+    ${none ? '<p class="hint">Plus aucun créneau libre ce jour-là. Essayez un autre jour.</p>' : ''}`;
 }
 
 async function loadSlots(kind) {
@@ -251,8 +338,7 @@ async function loadSlots(kind) {
 function selectDay(kind, date) {
   const st = kind === 'pickup' ? order : booking;
   st.date = date;
-  const scope = kind === 'pickup' ? '#commander' : '#reserver';
-  const days = $(`${scope} .day-chips`);
+  const days = $(`${kind === 'pickup' ? '#commander' : '#reserver'} .days`);
   if (days) days.outerHTML = dayChips(kind === 'pickup' ? 'order' : 'booking', st);
   loadSlots(kind);
 }
@@ -273,24 +359,24 @@ function basketLines() {
 
 function basketSummary() {
   const lines = basketLines();
-  if (!lines.length) return '<p class="receipt__empty">Votre panier est vide. Choisissez un burger, un accompagnement, une boisson…</p>';
+  if (!lines.length) return `<div class="ticket__empty">${icon('bag', 26)}<p>Votre panier est vide.<br>Ajoutez un burger, des frites, une boisson…</p></div>`;
   const total = lines.reduce((s, l) => s + l.total, 0);
-  return `<ul class="receipt__lines">${lines.map((l) => `<li><span class="qty">${l.qty}×</span><span class="name">${esc(l.name)}</span><span class="amount">${money(l.total)}</span></li>`).join('')}</ul>
-    <div class="receipt__total"><span>Total à régler sur place</span><strong>${money(total)}</strong></div>`;
+  return `<ul class="ticket__lines">${lines.map((l) => `<li><span class="qty">${l.qty}×</span><span class="name">${esc(l.name)}</span><span class="amount">${money(l.total)}</span></li>`).join('')}</ul>
+    <div class="ticket__total"><span>Total à régler au retrait</span><strong>${money(total)}</strong></div>`;
 }
 
 function picks(group) {
   const g = gourmandProduct();
   return group.products.map((p) => {
     const qty = order.basket.get(p.id) || 0;
-    return `<li class="pick${qty ? ' is-selected' : ''}${p.image ? ' pick--photo' : ''}">
-      ${p.image ? `<img class="pick__photo" src="${esc(safeImage(p.image))}" alt="" loading="lazy">` : ''}
+    return `<li class="pick${qty ? ' is-selected' : ''}${p.image ? ' pick--photo' : ''}" data-pick="${p.id}">
+      ${p.image ? `<img class="pick__photo" src="${esc(safeImage(p.image))}" alt="" loading="lazy" decoding="async">` : ''}
       <div class="pick__info">
         <h4>${esc(p.name)}${group.gourmand ? '<sup aria-label="Option Gourmand disponible">*</sup>' : ''}</h4>
         <p>${esc(p.description)}</p>
       </div>
       <div class="pick__meta"><strong>${money(p.priceCents)}</strong>
-        ${group.gourmand && g ? `<label class="toggle-pill"><input type="checkbox" data-gourmand="${p.id}" ${order.gourmand.has(p.id) ? 'checked' : ''} ${qty ? '' : 'disabled'}><span>Option Gourmand +${money(g.priceCents)}</span></label>` : ''}
+        ${group.gourmand && g ? `<label class="option"><input type="checkbox" data-gourmand="${p.id}" ${order.gourmand.has(p.id) ? 'checked' : ''} ${qty ? '' : 'disabled'}><span>Option Gourmand +${money(g.priceCents)}</span></label>` : ''}
       </div>
       <div class="stepper" role="group" aria-label="Quantité : ${esc(p.name)}">
         <button type="button" data-qty="-1" data-id="${p.id}" aria-label="Retirer ${esc(p.name)}" ${qty ? '' : 'disabled'}>${icon('minus', 18)}</button>
@@ -301,44 +387,14 @@ function picks(group) {
   }).join('');
 }
 
-function closedCard(id, tone, iconName, eyebrow, title, message) {
-  return `<section class="section ${tone}" id="${id}"><div class="wrap"><div class="closed-card">
-    <span class="closed-card__icon">${icon(iconName, 28)}</span>
-    <div><p class="kicker">${esc(eyebrow)}</p><h2 class="display-2">${esc(title)}</h2><p>${esc(message)} Vous pouvez toujours nous appeler au <a href="${telHref()}">${esc(state.content.phone)}</a>.</p></div>
-  </div></div></section>`;
-}
-
-function commander() {
-  const cc = state.services.clickCollect;
-  if (!cc.enabled) return closedCard('commander', 'section--noir', 'bag', 'Click & collect', 'Le click & collect fait une pause.', cc.message || 'Les commandes à emporter en ligne sont momentanément fermées.');
-  const groups = menuGroups();
-  if (!groups.some((g) => g.id === order.group)) order.group = groups[0]?.id;
-  const group = groups.find((g) => g.id === order.group);
-  return `<section class="section section--noir commande2" id="commander">
-    <div class="wrap">
-      ${sectionTitle('Click & collect', 'Composez votre commande,', 'Aucun paiement en ligne. La commande est transmise au restaurant dès la validation du créneau.', { accent: 'réglez au retrait.' })}
-      ${gate('order')}
-      <div class="order">
-        <div class="order__catalog" data-reveal>
-          ${tabs(groups, order.group, 'data-order-tab', 'Gammes de produits')}
-          <ul class="picks" id="order-picks">${group ? picks(group) : ''}</ul>
-          <div id="order-note">${group?.gourmand ? gourmandNote() : ''}</div>
-        </div>
-        <aside class="receipt" id="basket" aria-label="Votre panier">${basketInner()}</aside>
-      </div>
-    </div>
-    <a class="basket-bar" href="#basket" id="basket-bar" hidden></a>
-  </section>`;
-}
-
 function basketInner() {
-  return `<header class="receipt__head"><span>Votre commande</span><small>Retrait au ${esc(state.content.address)}</small></header>
+  return `<header class="ticket__head"><span>Votre commande</span><small>Retrait au ${esc(state.content.address)}</small></header>
     <div id="basket-summary">${basketSummary()}</div>
-    <form id="order-form" class="receipt__form" novalidate>
+    <form id="order-form" class="ticket__form" novalidate>
       <fieldset class="field"><legend>Jour de retrait</legend>${dayChips('order', order)}</fieldset>
-      <fieldset class="field"><legend>Créneau de retrait</legend><div class="slot-chips" id="order-slots">${slotChips(order)}</div></fieldset>
+      <fieldset class="field"><legend>Créneau de retrait</legend><div class="slot-box" id="order-slots">${slotChips(order)}</div></fieldset>
       <label class="field"><span>Une précision ?</span><textarea name="note" maxlength="300" rows="2" placeholder="Ex. sans oignons"></textarea></label>
-      <button class="btn btn--ink btn--block" type="submit">Commander et retirer</button>
+      <button class="btn btn--ink btn--block btn--lg" type="submit">Commander et retirer</button>
       <p class="tiny">Le paiement se fait directement au restaurant.</p>
     </form>`;
 }
@@ -348,29 +404,79 @@ function confirmation({ title, lines, total, when, note, link, linkLabel, again,
     <span class="confirm__icon">${icon('check', 30)}</span>
     <h3>${esc(title)}</h3>
     <p class="confirm__when">${esc(when)}</p>
-    ${lines ? `<ul class="receipt__lines">${lines.map((l) => `<li><span class="qty">${l.quantity}×</span><span class="name">${esc(l.productName)}</span></li>`).join('')}</ul>` : ''}
-    ${total ? `<div class="receipt__total"><span>À régler au retrait</span><strong>${money(total)}</strong></div>` : ''}
+    ${lines ? `<ul class="ticket__lines">${lines.map((l) => `<li><span class="qty">${l.quantity}×</span><span class="name">${esc(l.productName)}</span></li>`).join('')}</ul>` : ''}
+    ${total ? `<div class="ticket__total"><span>À régler au retrait</span><strong>${money(total)}</strong></div>` : ''}
     <p class="tiny">${esc(note)}</p>
-    <div class="confirm__actions"><a class="btn btn--ink btn--block" href="${link}">${esc(linkLabel)}</a><button type="button" class="btn btn--ghost btn--block" data-again="${again}">${esc(againLabel)}</button></div>
+    <div class="confirm__actions">
+      <button type="button" class="btn btn--gold btn--block" data-calendar>${icon('calendar', 18)}Ajouter à mon agenda</button>
+      <a class="btn btn--ink btn--block" href="${link}">${esc(linkLabel)}</a>
+      <button type="button" class="btn btn--ghost btn--block" data-again="${again}">${esc(againLabel)}</button>
+    </div>
   </div>`;
 }
 
-function refreshBasket() {
+function commander() {
+  const cc = state.services.clickCollect;
+  if (!cc.enabled) return closedCard('commander', 'bag', 'Click & collect', 'Le click & collect fait une pause.', cc.message || 'Les commandes à emporter en ligne sont momentanément fermées.');
   const groups = menuGroups();
+  if (!groups.some((g) => g.id === order.group)) order.group = groups[0]?.id;
   const group = groups.find((g) => g.id === order.group);
+  return `<section class="section section--tint" id="commander">
+    <div class="wrap">
+      ${sectionHead('Click & collect', 'Composez votre commande,', 'réglez au retrait.', 'Aucun paiement en ligne : la commande part en cuisine dès que vous choisissez votre créneau.', 'section__head--split')}
+      ${gate('order')}
+      <div class="order">
+        <div class="order__catalog" data-reveal>
+          ${tabs(groups, order.group, 'data-order-tab', 'Gammes de produits')}
+          <ul class="picks" id="order-picks">${group ? picks(group) : ''}</ul>
+          <div id="order-note">${group?.gourmand ? gourmandNote() : ''}</div>
+        </div>
+        <aside class="ticket" id="basket" aria-label="Votre panier">${basketInner()}</aside>
+      </div>
+    </div>
+    <a class="basket-bar" href="#basket" id="basket-bar" hidden></a>
+  </section>`;
+}
+
+function refreshBasket() {
+  const group = menuGroups().find((g) => g.id === order.group);
   if (group) $('#order-picks').innerHTML = picks(group);
   $('#basket-summary').innerHTML = basketSummary();
   updateBasketBar();
+  saveBasket();
 }
 
 function updateBasketBar() {
   const bar = $('#basket-bar');
   if (!bar) return;
-  const lines = basketLines();
-  const count = [...order.basket.values()].reduce((s, q) => s + q, 0);
-  const total = lines.reduce((s, l) => s + l.total, 0);
+  const count = basketCount();
+  const total = basketLines().reduce((s, l) => s + l.total, 0);
   bar.innerHTML = `${icon('bag')}<span>${count} article${count > 1 ? 's' : ''} · <strong>${money(total)}</strong></span><span class="basket-bar__go">Mon panier ${icon('right', 16)}</span>`;
   bar.hidden = !count || bar.dataset.basketVisible === 'true' || bar.dataset.sectionVisible !== 'true';
+}
+
+// Petite pastille qui « vole » jusqu'au panier, et vibration légère sur téléphone.
+function flyToBasket(from) {
+  navigator.vibrate?.(12);
+  if (reducedMotion() || !from.animate) return;
+  const bar = $('#basket-bar');
+  const target = (bar && !bar.hidden && bar) || $('#basket') || $('[data-basket-button]');
+  if (!target) return;
+  const a = from.getBoundingClientRect();
+  const b = target.getBoundingClientRect();
+  if (b.bottom < 0 || b.top > innerHeight) { $('[data-basket-button]')?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: 380 }); return; }
+  const dot = document.createElement('span');
+  dot.className = 'fly-dot';
+  dot.style.left = `${a.left + a.width / 2 - 8}px`;
+  dot.style.top = `${a.top + a.height / 2 - 8}px`;
+  document.body.append(dot);
+  const dx = b.left + Math.min(b.width / 2, 60) - (a.left + a.width / 2);
+  const dy = b.top + 24 - (a.top + a.height / 2);
+  dot.animate([
+    { transform: 'translate(0, 0) scale(1)', opacity: 1 },
+    { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 60}px) scale(1.1)`, opacity: 1, offset: 0.5 },
+    { transform: `translate(${dx}px, ${dy}px) scale(.4)`, opacity: 0.2 },
+  ], { duration: 650, easing: 'cubic-bezier(.3,.7,.3,1)' }).onfinish = () => dot.remove();
 }
 
 async function submitOrder(form) {
@@ -384,17 +490,19 @@ async function submitOrder(form) {
   await busy(form.querySelector('[type=submit]'), async () => {
     try {
       const result = await api('/api/orders', { method: 'POST', body: { date: order.date, time: order.time, note: form.elements.note.value, items } });
+      const o = result.order;
       order.basket.clear(); order.gourmand.clear(); order.time = '';
-      const group = menuGroups().find((g) => g.id === order.group);
+      saveBasket();
+      const group = menuGroups().find((x) => x.id === order.group);
       if (group) $('#order-picks').innerHTML = picks(group);
       updateBasketBar();
       $('#basket').innerHTML = confirmation({
-        title: 'Commande envoyée !', when: `Retrait ${slotLabel(result.order.date, result.order.time)}`,
-        lines: result.order.items, total: result.order.subtotalCents,
+        title: 'Commande envoyée !', when: `Retrait ${slotLabel(o.date, o.time)}`, lines: o.items, total: o.subtotalCents,
         note: 'Le restaurant la prépare pour votre créneau. Paiement sur place, au retrait.',
         link: '/compte', linkLabel: 'Suivre ma commande', again: 'order', againLabel: 'Nouvelle commande',
       });
-      $('#basket').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('#basket').dataset.calendar = JSON.stringify({ title: `Retrait commande · ${state.content.restaurantName}`, date: o.date, time: o.time, minutes: 15, description: o.items.map((i) => `${i.quantity} × ${i.productName}`).join(', ') + ` — à régler au retrait (${money(o.subtotalCents)}).` });
+      $('#basket').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
     } catch (e) {
       toast(e.message, 'error');
       if (e.status === 409) loadSlots('pickup');
@@ -404,44 +512,44 @@ async function submitOrder(form) {
 
 // ---------- Réservation ----------
 
+function bookingForm() {
+  return `<form class="booking__form" id="booking-form" novalidate data-reveal>
+    ${gate('reservation')}
+    <div class="field"><span class="field__label">Nombre de personnes</span>
+      <div class="stepper stepper--lg" role="group" aria-label="Nombre de personnes">
+        <button type="button" data-guests="-1" aria-label="Une personne de moins">${icon('minus', 18)}</button>
+        <output id="guests">${booking.guests}</output>
+        <button type="button" data-guests="1" aria-label="Une personne de plus">${icon('plus', 18)}</button>
+      </div>
+    </div>
+    <fieldset class="field"><legend>Jour</legend>${dayChips('booking', booking)}</fieldset>
+    <fieldset class="field"><legend>Créneau</legend><div class="slot-box" id="booking-slots">${slotChips(booking)}</div></fieldset>
+    <div class="form-row">
+      <label class="field"><span>Téléphone</span><input name="phone" type="tel" required maxlength="24" autocomplete="tel" inputmode="tel" value="${esc(state.user?.phone || '')}"></label>
+      <label class="field"><span>Demande particulière</span><input name="note" maxlength="500" placeholder="Allergie, poussette, terrasse…"></label>
+    </div>
+    <button class="btn btn--ink btn--block btn--lg" type="submit">Réserver cette table</button>
+  </form>`;
+}
+
 function reserver() {
   const r = state.services.reservations;
-  if (!r.enabled) return closedCard('reserver', 'section--beige', 'calendar', 'Réservation sur place', 'Les réservations en ligne sont en pause.', r.message || 'La réservation en ligne est momentanément fermée.');
-  return `<section class="section section--beige reserver2" id="reserver">
-    <div class="deco-fans" aria-hidden="true"></div>
+  if (!r.enabled) return closedCard('reserver', 'calendar', 'Réservation sur place', 'Les réservations en ligne sont en pause.', r.message || 'La réservation en ligne est momentanément fermée.');
+  return `<section class="section" id="reserver">
     <div class="wrap booking">
       <div class="booking__intro" data-reveal>
         <p class="kicker">Réservation sur place</p>
-        <h2 class="display-2">Une table, <em>un créneau clair.</em></h2>
-        <div class="ornament ornament--left" aria-hidden="true"><span></span><i>✦</i><span></span></div>
-        <p>Les créneaux sont réglés par le restaurant : un créneau complet devient immédiatement indisponible.</p>
-        <ul class="checklist">
-          <li>${icon('check')}Jusqu’à ${r.maxGuests} personnes par réservation</li>
-          <li>${icon('check')}Confirmation immédiate à l’écran</li>
-          <li>${icon('phone')}Un grand groupe, une question ? <a href="${telHref()}">${esc(state.content.phone)}</a></li>
+        <h2 class="title">Une table, <em>un créneau clair.</em></h2>
+        <p class="section__lead">Les créneaux sont réglés par le restaurant : un créneau complet disparaît aussitôt.</p>
+        <ul class="perks" role="list">
+          <li>${icon('users')}<span>Jusqu’à ${r.maxGuests} personnes par réservation</span></li>
+          <li>${icon('check')}<span>Confirmation immédiate, à ajouter à votre agenda</span></li>
+          <li>${icon('phone')}<span>Un grand groupe ? <a href="${telHref()}">${esc(state.content.phone)}</a></span></li>
         </ul>
       </div>
       ${bookingForm()}
     </div>
   </section>`;
-}
-
-function bookingForm() {
-  return `<form class="card booking__form" id="booking-form" novalidate>
-        ${gate('reservation')}
-        <div class="field"><span class="field__label">Nombre de personnes</span>
-          <div class="stepper stepper--lg" role="group" aria-label="Nombre de personnes">
-            <button type="button" data-guests="-1" aria-label="Une personne de moins">${icon('minus', 18)}</button>
-            <output id="guests">${booking.guests}</output>
-            <button type="button" data-guests="1" aria-label="Une personne de plus">${icon('plus', 18)}</button>
-          </div>
-        </div>
-        <fieldset class="field"><legend>Jour</legend>${dayChips('booking', booking)}</fieldset>
-        <fieldset class="field"><legend>Créneau</legend><div class="slot-chips" id="booking-slots">${slotChips(booking)}</div></fieldset>
-        <label class="field"><span>Téléphone</span><input name="phone" type="tel" required maxlength="24" autocomplete="tel" inputmode="tel" value="${esc(state.user?.phone || '')}"></label>
-        <label class="field"><span>Demande particulière</span><textarea name="note" maxlength="500" rows="2" placeholder="Allergie, poussette, préférence de table…"></textarea></label>
-        <button class="btn btn--mustard btn--block" type="submit">Demander cette réservation</button>
-      </form>`;
 }
 
 async function submitBooking(form) {
@@ -453,11 +561,15 @@ async function submitBooking(form) {
       const result = await api('/api/reservations', { method: 'POST', body: { phone: form.elements.phone.value, guests: booking.guests, date: booking.date, time: booking.time, note: form.elements.note.value } });
       const r = result.reservation;
       booking.time = '';
-      form.outerHTML = `<div class="card booking__form">${confirmation({
+      const box = document.createElement('div');
+      box.className = 'booking__form';
+      box.dataset.calendar = JSON.stringify({ title: `Table pour ${r.guests} · ${state.content.restaurantName}`, date: r.date, time: r.time, minutes: 90, description: `Réservation pour ${r.guests} personne(s).` });
+      box.innerHTML = confirmation({
         title: 'Table réservée !', when: `${r.guests} personne${r.guests > 1 ? 's' : ''} · ${slotLabel(r.date, r.time)}`,
         note: 'Un empêchement ? Annulez depuis votre compte ou appelez le restaurant.',
         link: '/compte', linkLabel: 'Voir mes réservations', again: 'booking', againLabel: 'Nouvelle réservation',
-      })}</div>`;
+      });
+      form.replaceWith(box);
     } catch (e) {
       toast(e.message, 'error');
       if (e.status === 409) loadSlots('reservation');
@@ -465,28 +577,63 @@ async function submitBooking(form) {
   });
 }
 
+// ---------- Exposition (aperçu) ----------
+
+function expoTeaser() {
+  const list = state.exhibits.filter((e) => safeImage(e.image)).slice(0, 8);
+  if (!list.length) return '';
+  return `<section class="section section--night" id="exposition">
+    <div class="wrap">
+      ${sectionHead('L’exposition', 'Les burgers de la semaine', 'passés.', 'Une nouvelle recette chaque semaine. Faites défiler, ou visitez toute la galerie.', 'section__head--split')}
+    </div>
+    <div class="rail" data-reveal>
+      <div class="rail__track">${list.map((e) => `<a href="/exposition" class="rail__item"><img src="${esc(safeImage(e.image))}" alt="${esc(e.title || 'Burger de la semaine')}" loading="lazy" decoding="async"><span>${esc(e.title || 'Burger de la semaine')}</span></a>`).join('')}
+        <a href="/exposition" class="rail__item rail__item--more"><strong>${state.exhibits.length}</strong><span>burgers exposés</span><em>Voir la galerie ${icon('right', 16)}</em></a>
+      </div>
+    </div>
+  </section>`;
+}
+
 // ---------- Le resto ----------
+
+function weekHours() {
+  const h = state.services.hours;
+  const today = parisNow();
+  const order7 = [1, 2, 3, 4, 5, 6, 0];
+  return `<table class="hours"><caption class="sr-only">Horaires de la semaine</caption><tbody>
+    ${order7.map((d) => `<tr${d === today.weekday ? ' class="is-today"' : ''}><th scope="row">${esc(DAY_NAMES[d][0].toUpperCase() + DAY_NAMES[d].slice(1))}</th><td>${h.openWeekdays.includes(d) ? servicesOf(h).map(([a, b]) => `${hourLabel(a)}–${hourLabel(b)}`).join(' · ') : '<span class="muted">Fermé</span>'}</td></tr>`).join('')}
+  </tbody></table>`;
+}
 
 function resto() {
   const c = state.content;
-  return `<section class="section section--paper resto resto2" id="resto">
-    <div class="wrap resto__grid">
-      <div class="resto__media" data-reveal>
-        <figure class="resto__facade" data-photo-slot="site:restoMain" data-photo-label="Remplacer la photo"><img src="${esc(safeImage(state.photos.restoMain) || '/photos/terrasse.webp')}" alt="Le P’tit Resto 29 à Fouesnant" width="1600" height="900" loading="lazy">
-          <figcaption><span>Bienvenue chez nous</span><strong>${esc(c.address)}</strong></figcaption></figure>
-        <figure class="resto__kitchen" data-photo-slot="site:restoInset" data-photo-label="Remplacer"><img src="${esc(safeImage(state.photos.restoInset) || '/photos/burger-oignons.webp')}" alt="Un burger maison du P’tit Resto 29" width="956" height="538" loading="lazy"></figure>
-      </div>
-      <div class="resto__story" data-reveal>
-        <p class="kicker">Le resto · depuis 2015</p>
-        <h2 class="display-2">Une maison de burgers, <em>au cœur de ${esc(c.town)}.</em></h2>
-        <div class="ornament ornament--left" aria-hidden="true"><span></span><i>✦</i><span></span></div>
-        <p class="lead">Ici, on cuisine des burgers et des frites maison avec des produits frais, choisis auprès de producteurs et d’éleveurs locaux.</p>
-        <p>Sur place, l’ambiance est simple et conviviale : une table où l’on vient partager un bon moment, en famille ou entre amis. À emporter, la même cuisine généreuse vous accompagne à la maison, au bureau ou pour profiter du pays fouesnantais.</p>
-        <p class="resto__since" aria-hidden="true">2015</p>
-        <ul class="values">
-          <li>${icon('burger', 26)}<strong>Fait maison</strong><p>Burgers et frites préparés avec soin.</p></li>
-          <li>${icon('star', 26)}<strong>Produits frais</strong><p>Une cuisine franche, locale et gourmande.</p></li>
-          <li>${icon('bag', 26)}<strong>Sur place ou à emporter</strong><p>Le même goût, selon votre envie.</p></li>
+  return `<section class="section section--tint" id="resto">
+    <div class="wrap">
+      ${sectionHead('Le resto · depuis 2015', 'Une maison de burgers,', `au cœur de ${c.town}.`, '', 'section__head--split')}
+      <div class="bento">
+        <figure class="bento__photo" data-photo-slot="site:restoMain" data-photo-label="Remplacer la photo" data-reveal>
+          <img src="${esc(safeImage(state.photos.restoMain) || '/photos/terrasse.webp')}" alt="Le P’tit Resto 29 à ${esc(c.town)}" loading="lazy" decoding="async">
+          <figcaption>Bienvenue chez nous</figcaption>
+        </figure>
+        <div class="bento__card bento__story" data-reveal>
+          <p class="bento__quote">Ici, on cuisine des burgers et des frites maison avec des produits frais, choisis auprès de producteurs et d’éleveurs locaux.</p>
+          <p>Sur place, l’ambiance est simple et conviviale : une table où l’on vient partager un bon moment, en famille ou entre amis. À emporter, la même cuisine généreuse vous accompagne à la maison, au bureau ou pour profiter du pays fouesnantais.</p>
+        </div>
+        <div class="bento__card bento__hours" data-reveal>
+          <div class="bento__title">${icon('clock', 18)}<h3>Horaires</h3></div>
+          ${weekHours()}
+          ${liveChip()}
+        </div>
+        <div class="bento__card bento__visit" data-reveal>
+          <figure class="bento__inset" data-photo-slot="site:restoInset" data-photo-label="Remplacer"><img src="${esc(safeImage(state.photos.restoInset) || '/photos/burger-oignons.webp')}" alt="Un burger maison du P’tit Resto 29" loading="lazy" decoding="async"></figure>
+          <div class="bento__title">${icon('pin', 18)}<h3>Nous trouver</h3></div>
+          <p>${esc(c.address)}</p>
+          <div class="bento__actions"><a class="btn btn--ink btn--sm" href="${esc(mapsHref())}" target="_blank" rel="noopener">${icon('external', 16)}Itinéraire</a><a class="btn btn--ghost btn--sm" href="${telHref()}">${icon('phone', 16)}${esc(c.phone)}</a></div>
+        </div>
+        <ul class="bento__values" role="list">
+          <li data-reveal>${icon('burger', 22)}<strong>Fait maison</strong><span>Burgers et frites préparés avec soin.</span></li>
+          <li data-reveal>${icon('star', 22)}<strong>Produits frais</strong><span>Une cuisine franche, locale et gourmande.</span></li>
+          <li data-reveal>${icon('bag', 22)}<strong>Sur place ou à emporter</strong><span>Le même goût, selon votre envie.</span></li>
         </ul>
       </div>
     </div>
@@ -495,20 +642,9 @@ function resto() {
 
 // ---------- Page ----------
 
-function expoTeaser() {
-  const list = state.exhibits.filter((e) => safeImage(e.image)).slice(0, 4);
-  if (!list.length) return '';
-  return `<section class="section section--noir expo-teaser gallery-wall" id="exposition">
-    <div class="wrap">
-      ${sectionTitle('L’exposition', 'Les burgers de la semaine', 'Une nouvelle recette chaque semaine : voici celles qui sont déjà sorties de la cuisine.', { accent: 'passés.' })}
-      <div class="expo-teaser__grid">${list.map((e, i) => `<a href="/exposition" class="frame" data-reveal style="--i:${i}"><span class="frame__inner"><img src="${esc(safeImage(e.image))}" alt="${esc(e.title || 'Burger de la semaine')}" loading="lazy"></span><span class="frame__label">${esc(e.title || 'Burger de la semaine')}</span></a>`).join('')}</div>
-      <div class="center"><a class="btn btn--line btn--lg" href="/exposition">${icon('image')}Visiter l’exposition (${state.exhibits.length})</a></div>
-    </div>
-  </section>`;
-}
-
 export function render() {
-  return closureBar() + hero() + carte() + commander() + reserver() + expoTeaser() + resto();
+  restoreBasket();
+  return closureBar() + hero() + marquee() + carte() + commander() + reserver() + expoTeaser() + resto();
 }
 
 function showSlide(index) {
@@ -520,12 +656,23 @@ function showSlide(index) {
 }
 
 export function mount(root) {
-  // Carrousel : défilement automatique, en pause au survol, désactivé si l'utilisateur limite les animations.
   clearInterval(carouselTimer);
+  clearInterval(liveTimer);
   const car = $('.carousel', root);
-  if (car && $$('.carousel__slide', car).length > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    carouselTimer = setInterval(() => { if (!document.hidden && !car.matches(':hover, :focus-within')) showSlide(carouselIndex + 1); }, 6500);
+  if (car && $$('.carousel__slide', car).length > 1 && !reducedMotion()) {
+    carouselTimer = setInterval(() => { if (!document.hidden && !car.matches(':hover, :focus-within')) showSlide(carouselIndex + 1); }, 6000);
   }
+  // Statut d'ouverture et horaires du jour, mis à jour chaque minute.
+  liveTimer = setInterval(() => {
+    const s = openStatus();
+    $$('[data-live]', root).forEach((el) => {
+      el.classList.toggle('is-open', s.open);
+      el.classList.toggle('is-soon', Boolean(s.soon));
+      el.lastElementChild.textContent = s.text;
+    });
+    const today = $('[data-today]', root);
+    if (today) today.textContent = todayHours();
+  }, 60000);
 
   root.addEventListener('click', (event) => {
     const t = event.target;
@@ -538,7 +685,14 @@ export function mount(root) {
     if (menuTab) {
       menuGroup = menuTab.dataset.menuTab;
       $$('[data-menu-tab]', root).forEach((b) => b.setAttribute('aria-selected', String(b === menuTab)));
-      $('#menu-panel').innerHTML = menuPanel(menuGroups().find((g) => g.id === menuGroup));
+      swapPanel(menuPanel(menuGroups().find((g) => g.id === menuGroup)));
+      return;
+    }
+    if (t.closest('[data-clear-search]')) {
+      const input = $('#menu-search', root);
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
       return;
     }
     const orderTab = t.closest('[data-order-tab]');
@@ -553,8 +707,10 @@ export function mount(root) {
     const qty = t.closest('[data-qty]');
     if (qty) {
       const id = qty.dataset.id;
-      const next = Math.max(0, Math.min(12, (order.basket.get(id) || 0) + Number(qty.dataset.qty)));
+      const step = Number(qty.dataset.qty);
+      const next = Math.max(0, Math.min(12, (order.basket.get(id) || 0) + step));
       if (next) order.basket.set(id, next); else { order.basket.delete(id); order.gourmand.delete(id); }
+      if (step > 0) flyToBasket(qty);
       refreshBasket();
       $(`[data-qty="${qty.dataset.qty}"][data-id="${id}"]`)?.focus();
       return;
@@ -565,13 +721,19 @@ export function mount(root) {
     if (slot && !slot.disabled) {
       const st = slot.closest('#order-slots') ? order : booking;
       st.time = slot.dataset.slot;
-      $$('[data-slot]', slot.closest('.slot-chips')).forEach((b) => b.setAttribute('aria-pressed', String(b === slot)));
+      $$('[data-slot]', slot.closest('.slot-box')).forEach((b) => b.setAttribute('aria-pressed', String(b === slot)));
+      return;
+    }
+    const cal = t.closest('button[data-calendar]');
+    if (cal) {
+      const holder = cal.closest('#basket, .booking__form');
+      try { downloadCalendar(JSON.parse(holder.dataset.calendar)); } catch { toast('Impossible de créer l’événement.', 'error'); }
       return;
     }
     const again = t.closest('[data-again]');
     if (again) {
-      if (again.dataset.again === 'order') { $('#basket').innerHTML = basketInner(); updateBasketBar(); loadSlots('pickup'); }
-      else { again.closest('.booking__form').outerHTML = bookingForm(); loadSlots('reservation'); }
+      if (again.dataset.again === 'order') { delete $('#basket').dataset.calendar; $('#basket').innerHTML = basketInner(); updateBasketBar(); loadSlots('pickup'); }
+      else { again.closest('.booking__form').outerHTML = bookingForm(); $('#booking-form')?.setAttribute('data-reveal', ''); $('#booking-form')?.classList.add('is-in'); loadSlots('reservation'); }
       return;
     }
     const guests = t.closest('[data-guests]');
@@ -587,8 +749,18 @@ export function mount(root) {
       if (t.checked) order.gourmand.add(t.dataset.gourmand); else order.gourmand.delete(t.dataset.gourmand);
       $('#basket-summary').innerHTML = basketSummary();
       updateBasketBar();
+      saveBasket();
     }
     if (t.matches('[data-day-input]') && t.value) selectDay(t.dataset.dayInput === 'order' ? 'pickup' : 'reservation', t.value);
+  });
+
+  // Recherche dans la carte, sans accents ni majuscules.
+  root.addEventListener('input', (event) => {
+    if (event.target.id !== 'menu-search') return;
+    menuQuery = event.target.value.trim();
+    $('[data-menu-tabs]', root).hidden = Boolean(menuQuery);
+    const panel = $('#menu-panel', root);
+    panel.innerHTML = menuQuery ? searchPanel(menuQuery) : menuPanel(menuGroups().find((g) => g.id === menuGroup));
   });
 
   root.addEventListener('submit', (e) => {
@@ -596,7 +768,6 @@ export function mount(root) {
     if (e.target.id === 'booking-form') { e.preventDefault(); submitBooking(e.target); }
   });
 
-  // Onglets : flèches gauche / droite.
   root.addEventListener('keydown', (e) => {
     const tab = e.target.closest('[role=tab]');
     if (!tab || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
@@ -605,7 +776,7 @@ export function mount(root) {
     next.focus(); next.click(); e.preventDefault();
   });
 
-  // Barre « Mon panier » sur mobile, masquée quand le panier est déjà à l'écran.
+  // Barre « Mon panier » sur mobile, seulement dans la section click & collect.
   const basket = $('#basket', root);
   const bar = $('#basket-bar', root);
   if (basket && bar && 'IntersectionObserver' in window) {
@@ -613,8 +784,8 @@ export function mount(root) {
     new IntersectionObserver(([entry]) => { bar.dataset.sectionVisible = String(entry.isIntersecting); updateBasketBar(); }).observe($('#commander', root));
   }
   updateBasketBar();
+  document.dispatchEvent(new CustomEvent('basket:change', { detail: basketCount() }));
 
-  // Premier jour ouvert présélectionné pour les comptes validés.
   if (canBook()) {
     const first = openDays(1)[0];
     if (first && state.services.clickCollect.enabled && !order.date) selectDay('pickup', first);
@@ -626,4 +797,15 @@ export function mount(root) {
 
 export function unmount() {
   clearInterval(carouselTimer);
+  clearInterval(liveTimer);
 }
+
+// Raccourci « / » : rechercher dans la carte (hors champ de saisie).
+document.addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.target.closest('input, textarea, select, [contenteditable]')) return;
+  const input = document.getElementById('menu-search');
+  if (!input) return;
+  e.preventDefault();
+  input.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
+  input.focus({ preventScroll: true });
+});

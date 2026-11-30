@@ -1,6 +1,6 @@
 // Démarrage, navigation et gabarit commun du site.
 
-import { $, esc, icon, toast } from './util.js';
+import { $, $$, esc, icon, toast } from './util.js';
 import { api } from './api.js';
 import { state, loadPublic } from './store.js';
 import * as home from './pages/home.js';
@@ -13,6 +13,7 @@ import { enablePhotoEditing } from './photo-edit.js';
 const app = document.getElementById('app');
 let current = null;
 let lastLayout = null;
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function accountLink() {
   const u = state.user;
@@ -20,23 +21,31 @@ function accountLink() {
   return u.role === 'admin' ? ['/admin', 'Administration'] : ['/compte', 'Mon compte'];
 }
 
+// Nombre d'articles du panier mémorisé (utile hors de l'accueil).
+function storedBasketCount() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('pr29_panier') || 'null');
+    return Object.values(saved?.items || {}).reduce((s, q) => s + (Number(q) || 0), 0);
+  } catch { return 0; }
+}
+
 function header() {
   const c = state.content;
   const s = state.services;
   const [href, label] = accountLink();
+  const count = storedBasketCount();
   return `<a class="skip" href="#contenu">Aller au contenu</a>
   <header class="topbar"><div class="wrap topbar__in">
-    <a class="brand" href="/" aria-label="${esc(c.restaurantName)}, accueil"><img src="/brand/logo-rond.webp" alt="" width="46" height="46"><span class="brand__name">${esc(c.restaurantName)}<small>${esc(c.town)}</small></span></a>
+    <a class="brand" href="/" aria-label="${esc(c.restaurantName)}, accueil"><img src="/brand/logo-rond.webp" alt="" width="44" height="44"><span class="brand__name">${esc(c.restaurantName)}<small>${esc(c.town)}</small></span></a>
     <nav class="topnav" aria-label="Navigation principale">
       <a href="/#carte">La carte</a>
-      ${s.clickCollect.enabled ? '<a href="/#commander">Click & collect</a>' : ''}
       ${s.reservations.enabled ? '<a href="/#reserver">Réserver</a>' : ''}
       <a href="/exposition">Exposition</a>
       <a href="/#resto">Le resto</a>
     </nav>
     <div class="topbar__actions">
-      <a class="topbar__account" href="${href}" aria-label="${label}" title="${label}">${icon('user', 20)}</a>
-      ${s.clickCollect.enabled ? `<a class="btn btn--gold btn--sm topbar__cta" href="/#commander">${icon('bag', 18)}<span>Commander</span></a>` : ''}
+      <a class="icon-link" href="${href}" aria-label="${label}" title="${label}">${icon('user', 20)}</a>
+      ${s.clickCollect.enabled ? `<a class="btn btn--ink btn--sm topbar__cta" href="/#commander" data-basket-button>${icon('bag', 18)}<span>Commander</span><b class="count" data-basket-count ${count ? '' : 'hidden'}>${count}</b></a>` : ''}
     </div>
   </div></header>`;
 }
@@ -55,17 +64,19 @@ function tabbar(path) {
 
 function footer() {
   const c = state.content;
-  return `<footer class="footer footer2">
+  const tel = (c.phone || '').replace(/[^\d+]/g, '');
+  return `<footer class="footer">
     <div class="wrap">
-      <p class="footer2__sign" aria-hidden="true">${esc(c.restaurantName)}</p>
-      <div class="ornament" aria-hidden="true"><span></span><i>✦</i><span></span></div>
-      <div class="footer__grid">
-        <div class="footer__brand"><img src="/brand/logo-rond.webp" alt="" width="64" height="64" loading="lazy"><p><strong>${esc(c.restaurantName)}</strong><br>Burgers maison depuis 2015</p></div>
-        <div><h2>Adresse</h2><p>${esc(c.address)}</p></div>
-        <div><h2>Horaires</h2><p>${esc(c.openingHours)}</p></div>
-        <div><h2>Réserver ou commander</h2><p><a class="footer2__phone" href="tel:${esc((c.phone || '').replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a></p></div>
+      <div class="footer__top">
+        <div class="footer__brand"><img src="/brand/logo-rond.webp" alt="" width="56" height="56" loading="lazy"><p><strong>${esc(c.restaurantName)}</strong><span>Burgers maison depuis 2015</span></p></div>
+        <dl class="footer__info">
+          <div><dt>Adresse</dt><dd>${esc(c.address)}</dd></div>
+          <div><dt>Horaires</dt><dd>${esc(c.openingHours)}</dd></div>
+          <div><dt>Réserver ou commander</dt><dd><a class="footer__phone" href="tel:${esc(tel)}">${esc(c.phone)}</a></dd></div>
+        </dl>
       </div>
-      <div class="footer__legal"><span>© ${new Date().getFullYear()} ${esc(c.restaurantName)} · Fait maison à ${esc(c.town)}</span><span><a href="/exposition">L’exposition</a> · <a href="/mentions-legales">Mentions légales et confidentialité</a></span></div>
+      <p class="footer__sign" aria-hidden="true">${esc(c.restaurantName)}</p>
+      <div class="footer__legal"><span>© ${new Date().getFullYear()} ${esc(c.restaurantName)} · Fait maison à ${esc(c.town)}</span><nav aria-label="Liens utiles"><a href="/exposition">L’exposition</a><a href="/mentions-legales">Mentions légales et confidentialité</a></nav></div>
     </div>
   </footer>`;
 }
@@ -73,7 +84,7 @@ function footer() {
 // Apparition douce des blocs au défilement (désactivée si l'utilisateur limite les animations).
 function setupReveal(root) {
   const items = root.querySelectorAll('[data-reveal]');
-  if (!('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (!('IntersectionObserver' in window) || reducedMotion()) {
     items.forEach((el) => el.classList.add('is-in'));
     return;
   }
@@ -86,10 +97,24 @@ function setupReveal(root) {
   items.forEach((el) => io.observe(el));
 }
 
+// Images : apparition en fondu une fois chargées.
+function setupImages(root) {
+  for (const img of root.querySelectorAll('img[loading="lazy"], img[decoding="async"]')) {
+    if (img.complete) continue;
+    img.classList.add('is-loading');
+    img.addEventListener('load', () => img.classList.remove('is-loading'), { once: true });
+    img.addEventListener('error', () => img.classList.remove('is-loading'), { once: true });
+  }
+}
+
 function scrollToHash(smooth) {
   const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
-  if (target) target.scrollIntoView({ behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
+  if (target) target.scrollIntoView({ behavior: smooth && !reducedMotion() ? 'smooth' : 'auto' });
   else window.scrollTo(0, 0);
+}
+
+function paint(view) {
+  app.replaceChildren(view);
 }
 
 export async function render(opts = {}) {
@@ -110,6 +135,7 @@ export async function render(opts = {}) {
   } catch (e) {
     toast(e.message, 'error');
   }
+  const samePage = current === page;
   current?.unmount?.();
   current = page;
   lastLayout = layout;
@@ -117,9 +143,17 @@ export async function render(opts = {}) {
   const view = document.createElement('div');
   view.className = layout === 'admin' ? 'view view--admin' : 'view';
   view.innerHTML = layout === 'admin' ? page.render(path) : `${header()}<div id="contenu" class="page">${page.render(path)}</div>${footer()}${tabbar(path)}`;
-  app.replaceChildren(view);
+
+  // Transition fluide entre deux pages (si le navigateur la propose).
+  if (document.startViewTransition && !reducedMotion() && !samePage && !opts.keepScroll && app.firstElementChild) {
+    await document.startViewTransition(() => paint(view)).updateCallbackDone;
+  } else {
+    paint(view);
+  }
+
   page.mount?.(view.querySelector('.page') || view, { navigate, path, refreshView });
   setupReveal(view);
+  setupImages(view);
   // Administrateur : dépôt de photos aux emplacements du site (mode « Photos » à activer sur les pages publiques).
   if (state.user?.role === 'admin') {
     if (layout === 'admin') document.body.classList.add('photo-edit');
@@ -131,7 +165,9 @@ export async function render(opts = {}) {
   } else {
     document.body.classList.remove('photo-edit');
   }
-  document.title = path.startsWith('/admin') ? `Administration · ${state.content.restaurantName}` : path === '/connexion' ? `Connexion · ${state.content.restaurantName}` : path === '/compte' ? `Mon compte · ${state.content.restaurantName}` : path === '/exposition' ? `Exposition · ${state.content.restaurantName}` : `${state.content.restaurantName} · Burgers maison à ${state.content.town}`;
+  const name = state.content.restaurantName;
+  document.title = { '/connexion': `Connexion · ${name}`, '/compte': `Mon compte · ${name}`, '/exposition': `L’exposition · ${name}` }[path]
+    || (layout === 'admin' ? `Administration · ${name}` : `${name} · Burgers maison à ${state.content.town}`);
   if (!opts.keepScroll) requestAnimationFrame(() => scrollToHash(false));
 }
 
@@ -162,6 +198,14 @@ async function logout() {
   } catch (e) { toast(e.message, 'error'); }
 }
 
+// Compteur du panier dans l'en-tête.
+document.addEventListener('basket:change', (event) => {
+  for (const el of $$('[data-basket-count]')) {
+    el.textContent = event.detail;
+    el.hidden = !event.detail;
+  }
+});
+
 document.addEventListener('click', (event) => {
   const out = event.target.closest('[data-action="logout"]');
   if (out) { event.preventDefault(); logout(); return; }
@@ -190,6 +234,11 @@ document.addEventListener('click', (event) => {
 });
 
 window.addEventListener('popstate', () => render());
+
+// Site installable et carte consultable hors connexion.
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}
 
 (async function boot() {
   try {

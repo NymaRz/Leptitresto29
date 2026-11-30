@@ -13,7 +13,12 @@ export const state = {
 };
 
 export async function loadPublic() {
-  const [content, catalog, session, expo] = await Promise.all([api('/api/content'), api('/api/catalog'), api('/api/session'), api('/api/exhibits')]);
+  // La session n'est jamais mise en cache : hors connexion, le site s'ouvre en visiteur.
+  const [content, catalog, session, expo] = await Promise.all([
+    api('/api/content'), api('/api/catalog'),
+    api('/api/session').catch(() => ({ user: null })),
+    api('/api/exhibits').catch(() => ({ exhibits: [] })),
+  ]);
   state.content = content.content;
   state.slides = content.slides;
   state.services = content.services;

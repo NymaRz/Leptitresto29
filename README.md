@@ -6,13 +6,19 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
 
 ## Le site
 
-- **Design** : refait de zéro en gardant la direction artistique d'origine (moutarde `#e8bd4a`, encre `#171717`, crème `#f7efdf`), ses textes et ses photos. Typographies Fraunces et DM Sans, hébergées par le site (aucune requête vers Google).
+- **Design** : refait de zéro, sobre et moderne, dans la direction artistique d'origine (or `#e8bd4a`, crème `#f4ede1`, noir `#161412`), avec ses textes. Grands titres Fraunces, texte DM Sans, polices hébergées par le site (aucune requête vers Google). Cartes arrondies, sections claires / sombres en alternance, apparitions douces au défilement ; les animations se coupent si le téléphone le demande (« réduire les animations »).
 - **Accueil** :
-  - photo du burger de la semaine dès le premier écran, état d'ouverture en direct (« Ouvert · jusqu'à 13h30 ») et bandeau d'infos pratiques ;
-  - carte par familles à onglets ;
-  - click & collect avec panier en forme de ticket, réservation avec choix du jour et des créneaux en un geste ;
-  - récapitulatif clair après chaque commande ou réservation ;
+  - premier écran : carrousel des burgers de la semaine, état d'ouverture **en direct avec compte à rebours** (« Ouvert · ferme dans 25 min », « Ouvre dans 2 h »), adresse avec itinéraire, appel en un geste ;
+  - **carte avec recherche instantanée** (sans se soucier des accents, raccourci clavier « / ») et onglets par famille ;
+  - click & collect avec panier en forme de ticket : **le panier est mémorisé** (il reste là si on ferme la page), le compteur s'affiche dans l'en-tête, petite animation quand on ajoute un produit ;
+  - créneaux de retrait et de réservation avec **places restantes** (« Plus que 2 », « Dernière place ») ;
+  - après une commande ou une réservation : récapitulatif et bouton **« Ajouter à mon agenda »** (fichier .ics compatible iPhone, Android, Outlook) ;
+  - aperçu de l'exposition en bandeau défilant, bloc « Le resto » avec horaires du jour mis en avant ;
   - barre de raccourcis en bas d'écran sur mobile.
+- **Petites finitions techniques** :
+  - **installable comme une application** (manifeste + service worker) : icône sur l'écran d'accueil, carte et horaires consultables même sans réseau ; les comptes, commandes et l'administration ne sont jamais mis en cache ;
+  - transitions fluides entre les pages (View Transitions) ;
+  - partage d'un burger de l'exposition (menu de partage du téléphone, ou lien copié) : le lien ouvre directement ce burger en grand.
 - **Comptes clients** :
   - inscription avec téléphone obligatoire ;
   - validation par le restaurant, désactivable dans l'admin ;
@@ -28,7 +34,7 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
   - **caisse L'Addition** (connexion via Chift, ou envoi direct) ;
   - carte (avec photo par produit), contenu, carrousel, **exposition** ;
   - **Mon compte** : changement du mot de passe administrateur.
-- **Exposition** (`/exposition`) : galerie des burgers de la semaine passés, avec agrandissement, flèches et balayage sur mobile. Un burger du carrousel y passe d'un clic (« Exposer »).
+- **Exposition** (`/exposition`) : galerie des burgers de la semaine passés, avec agrandissement, flèches, clavier, balayage sur mobile et partage. Un burger du carrousel y passe d'un clic (« Exposer »).
 - **Photos par glisser-déposer** : connecté en administrateur, le bouton « Modifier les photos » du site permet de déposer une image directement sur un burger du carrousel, un produit de la carte, une photo du resto ou de l'exposition. Sur téléphone, un bouton ouvre la galerie ou l'appareil photo. Les photos lourdes sont réduites avant l'envoi (2000 px maximum).
 
 Données reprises du site d'origine le 25/11/2026 : textes, carte complète (42 produits avec prix et descriptions) et logos. **Aucune photo de l'ancien site n'est conservée** : les photos viennent des publications Facebook du restaurant (reprises de la fiche publique de l'Office de tourisme de Fouesnant). Les autres photos Instagram et Facebook se déposent depuis l'administration : l'accès automatique à ces réseaux n'est pas possible. **Non récupérables depuis l'extérieur** : comptes clients, historique, compte administrateur. Les clients recréent leur compte. Le compte admin se crée avec `npm run admin:remote`.

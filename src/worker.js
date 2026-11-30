@@ -412,7 +412,12 @@ async function computeSlots(env, kind, date) {
   if (kind === 'reservation' && !settings.reservationsEnabled) throw new HttpError(409, settings.reservationsMessage || 'Les réservations en ligne sont fermées pour le moment.');
   const capacity = kind === 'pickup' ? settings.pickupCapacity : settings.reservationCapacity;
   const view = await slotView(env, settings, date);
-  const slots = view.map((s) => ({ time: s.time, available: s[kind].available, ...(s[kind].reason ? { reason: s[kind].reason } : {}) }));
+  const used = (s) => (kind === 'pickup' ? s.site.orders : s.site.reservations);
+  const slots = view.map((s) => ({
+    time: s.time,
+    available: s[kind].available,
+    ...(s[kind].available ? { left: Math.max(0, capacity - used(s)) } : { reason: s[kind].reason }),
+  }));
   return { settings, slots, capacity };
 }
 
