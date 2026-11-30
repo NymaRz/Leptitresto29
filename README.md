@@ -6,30 +6,38 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
 
 ## Le site
 
-- **Design** : refait de zéro, sobre et moderne, dans la direction artistique d'origine (or `#e8bd4a`, crème `#f4ede1`, noir `#161412`), avec ses textes. Grands titres Fraunces, texte DM Sans, polices hébergées par le site (aucune requête vers Google). Cartes arrondies, sections claires / sombres en alternance, apparitions douces au défilement ; les animations se coupent si le téléphone le demande (« réduire les animations »).
+- **Design** : identité « affiche de burger joint », dans la direction artistique d'origine (or `#e8bd4a`, crème `#f4ede1`, noir `#161412`) et avec ses textes. Grands titres condensés **Anton** en capitales, accents en italique Fraunces, texte DM Sans ; polices hébergées par le site (aucune requête vers Google ; Anton sous licence libre OFL, `public/fonts/anton-OFL.txt`). Aplats or et noir francs, contours et ombres nettes, bandeaux inclinés qui défilent, carte façon tableau noir, léger grain d'impression. Les animations se coupent si le téléphone le demande (« réduire les animations »).
 - **Accueil** :
-  - premier écran : carrousel des burgers de la semaine, état d'ouverture **en direct avec compte à rebours** (« Ouvert · ferme dans 25 min », « Ouvre dans 2 h »), adresse avec itinéraire, appel en un geste ;
-  - **carte avec recherche instantanée** (sans se soucier des accents, raccourci clavier « / ») et onglets par famille ;
-  - click & collect avec panier en forme de ticket : **le panier est mémorisé** (il reste là si on ferme la page), le compteur s'affiche dans l'en-tête, petite animation quand on ajoute un produit ;
-  - créneaux de retrait et de réservation avec **places restantes** (« Plus que 2 », « Dernière place ») ;
-  - après une commande ou une réservation : récapitulatif et bouton **« Ajouter à mon agenda »** (fichier .ics compatible iPhone, Android, Outlook) ;
-  - aperçu de l'exposition en bandeau défilant, bloc « Le resto » avec horaires du jour mis en avant ;
-  - barre de raccourcis en bas d'écran sur mobile.
-- **Petites finitions techniques** :
-  - **installable comme une application** (manifeste + service worker) : icône sur l'écran d'accueil, carte et horaires consultables même sans réseau ; les comptes, commandes et l'administration ne sont jamais mis en cache ;
-  - transitions fluides entre les pages (View Transitions) ;
-  - partage d'un burger de l'exposition (menu de partage du téléphone, ou lien copié) : le lien ouvre directement ce burger en grand.
+  - bandeau du haut : état d'ouverture **en direct avec compte à rebours** (« Ouvert · ferme dans 25 min ») et téléphone, sur toutes les pages ;
+  - premier écran : grand titre, carrousel des burgers de la semaine qui suit légèrement la souris, étiquette **« Burger de la semaine · 11,50 € — Je le commande »** qui l'ajoute au panier en un geste ;
+  - **carte avec recherche instantanée** (sans se soucier des accents, raccourci clavier « / ») et onglets par famille ; produits **épuisés du jour** signalés par un tampon ;
+  - click & collect avec panier en forme de ticket et **étapes** (panier → créneau → validation) ; **le panier est mémorisé** (il reste là si on ferme la page), compteur dans l'en-tête, petite animation quand on ajoute un produit ;
+  - créneaux de retrait et de réservation avec **places restantes** (« Plus que 2 », « Dernière place »), **revérifiés toutes les 45 secondes** : un créneau qui se remplit disparaît et le client est prévenu ;
+  - après une commande ou une réservation : récapitulatif, avancement de la commande et bouton **« Ajouter à mon agenda »** (fichier .ics compatible iPhone, Android, Outlook) ;
+  - réservation sur fond or, aperçu de l'exposition en bandeau défilant, bloc « Le resto » avec chiffres animés et horaires du jour mis en avant ;
+  - barre de raccourcis en bas d'écran sur mobile ; barre de progression de lecture sous l'en-tête.
+- **Suivi de commande en direct** : dès qu'un client a une commande en cours, une barre sous l'en-tête affiche son avancement (**reçue → en cuisine → prête → retirée**). Elle se met à jour toute seule le jour du retrait (toutes les 20 secondes, et au retour sur la page) ; quand la commande est prête, le client est prévenu (message, vibration, notification s'il l'a acceptée).
+- **Fiabilité** :
+  - **aucune commande en double** : chaque envoi porte un identifiant ; un double clic ou un réseau qui coupe au mauvais moment renvoie la commande déjà créée (même chose pour les réservations) ;
+  - **délai de préparation** réglable (15 minutes par défaut) : on ne peut pas commander un retrait dans les minutes qui viennent ;
+  - **épuisés du jour** refusés par le serveur pour un retrait le jour même (toujours possibles pour un autre jour) ;
+  - appels au serveur avec délai maximal et nouvel essai automatique pour les lectures ; **bandeau « hors connexion »** quand le réseau tombe ;
+  - **installable comme une application** (manifeste + service worker) : carte et horaires consultables même sans réseau ; les comptes, commandes et l'administration ne sont jamais mis en cache ;
+  - transitions fluides entre les pages (View Transitions) ; partage d'un burger de l'exposition (le lien ouvre directement ce burger en grand).
 - **Comptes clients** :
   - inscription avec téléphone obligatoire ;
   - validation par le restaurant, désactivable dans l'admin ;
   - historique et points de fidélité (1 point par euro sur chaque commande retirée) ;
+  - **« Recommander »** : une ancienne commande remplit le panier en un geste (produits encore à la carte, option Gourmand comprise), il ne reste qu'à choisir le créneau ;
   - annulation en ligne d'une réservation, ou d'une commande pas encore en préparation ;
   - modification du nom, du téléphone et du mot de passe ; suppression du compte.
   - Mot de passe oublié : le restaurant génère un mot de passe provisoire depuis l'admin et le communique par téléphone.
 - **Back-office** (`/admin`) :
   - tableau de bord jour / semaine / mois avec suivi des statuts, mis à jour automatiquement toutes les 30 secondes (nouvelles commandes, réservations et inscriptions signalées) ;
+  - **Cuisine en direct** : les commandes du jour en trois colonnes (à préparer, en préparation, prêtes), mises à jour toutes les 15 secondes ; un bouton fait avancer chaque commande (le client le voit aussitôt), commandes en retard signalées en rouge, **ticket imprimable** (format caisse 72 mm), **signal sonore** et notification à chaque nouvelle commande, total encaissé du jour ;
+  - **épuisés aujourd'hui** : un geste depuis la Cuisine ou la Carte, remise à zéro automatique le lendemain ;
   - clients : validation, mot de passe provisoire, suppression ;
-  - services et créneaux : **interrupteurs click & collect et réservations en ligne** avec message affiché quand un service est fermé, horaires, capacités, jours d'ouverture ;
+  - services et créneaux : **interrupteurs click & collect et réservations en ligne** avec message affiché quand un service est fermé, horaires, capacités, délai de préparation, jours d'ouverture ;
   - **fermetures exceptionnelles** d'une journée ou d'un créneau ;
   - **caisse L'Addition** (connexion via Chift, ou envoi direct) ;
   - carte (avec photo par produit), contenu, carrousel, **exposition** ;
@@ -80,7 +88,7 @@ Content-Type: application/json
 | `src/worker.js` | API : comptes, sessions, créneaux, commandes, réservations, services, fermetures, caisse, administration, photos |
 | `migrations/` | Schéma de la base et données de départ |
 | `scripts/create-admin.mjs` | Création du compte administrateur (le mot de passe n'est jamais stocké en clair) |
-| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (143 contrôles), **uniquement en local** |
+| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (158 contrôles), **uniquement en local** |
 
 Sécurité :
 - **Mots de passe et sessions** :

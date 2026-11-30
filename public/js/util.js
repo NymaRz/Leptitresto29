@@ -81,6 +81,13 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   share: '<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/>',
   star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9L12 3.5Z"/>',
+  flame: '<path d="M12 21c-3.9 0-7-2.8-7-6.6 0-3.1 2-5.2 3.6-7 .4 1.7 1.3 2.9 2.6 3.5C11.1 7.4 12.5 4.6 15 3c-.3 2.7.9 4.4 2.3 6.1 1 1.3 1.7 2.8 1.7 5.3C19 18.2 15.9 21 12 21Z"/>',
+  printer: '<path d="M7 9V4h10v5"/><rect x="4" y="9" width="16" height="8" rx="2"/><path d="M7 14h10v6H7z"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2Z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  repeat: '<path d="M4 12a7 7 0 0 1 12-5l2 2"/><path d="M18 4v5h-5"/><path d="M20 12a7 7 0 0 1-12 5l-2-2"/><path d="M6 20v-5h5"/>',
+  wifi: '<path d="M3 9a14 14 0 0 1 18 0M6 12.5a9 9 0 0 1 12 0M9 16a4 4 0 0 1 6 0"/><circle cx="12" cy="19" r="1"/>',
+  bolt: '<path d="M13 3L5 13h6l-1 8 8-10h-6l1-8Z"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
 };
 export const icon = (name, size = 20) => `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
@@ -132,4 +139,16 @@ export function ask({ title, message = '', input = null, confirmLabel = 'Confirm
 export async function busy(button, task) {
   if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
   try { return await task(); } finally { if (button) { button.disabled = false; button.removeAttribute('aria-busy'); } }
+}
+
+// Identifiant unique d'un envoi (anti-doublon côté serveur).
+export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
+
+// Étapes du suivi d'une commande à emporter.
+export const ORDER_STEPS = [
+  ['TO_PREPARE', 'Reçue'], ['PREPARING', 'En cuisine'], ['READY', 'Prête'], ['COLLECTED', 'Retirée'],
+];
+export function orderSteps(status) {
+  const index = ORDER_STEPS.findIndex(([s]) => s === status);
+  return `<ol class="steps-track" aria-label="Avancement de la commande">${ORDER_STEPS.map(([s, label], i) => `<li class="${i < index ? 'is-done' : i === index ? 'is-now' : ''}"${i === index ? ' aria-current="step"' : ''}><span></span>${esc(label)}</li>`).join('')}</ol>`;
 }

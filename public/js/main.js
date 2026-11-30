@@ -9,6 +9,7 @@ import * as account from './pages/account.js';
 import * as admin from './pages/admin.js';
 import * as expo from './pages/expo.js';
 import { enablePhotoEditing } from './photo-edit.js';
+import { syncTracker } from './tracker.js';
 
 const app = document.getElementById('app');
 let current = null;
@@ -34,7 +35,13 @@ function header() {
   const s = state.services;
   const [href, label] = accountLink();
   const count = storedBasketCount();
+  const tel = (c.phone || '').replace(/[^\d+]/g, '');
   return `<a class="skip" href="#contenu">Aller au contenu</a>
+  <div class="infobar"><div class="wrap infobar__in">
+    ${home.liveChip('live--bar')}
+    <span class="infobar__msg">${s.clickCollect.enabled ? 'Click & collect · retrait sur créneau · paiement sur place' : 'Burgers maison · sur place'}</span>
+    <a class="infobar__tel" href="tel:${esc(tel)}">${icon('phone', 14)}${esc(c.phone)}</a>
+  </div></div>
   <header class="topbar"><div class="wrap topbar__in">
     <a class="brand" href="/" aria-label="${esc(c.restaurantName)}, accueil"><img src="/brand/logo-rond.webp" alt="" width="44" height="44"><span class="brand__name">${esc(c.restaurantName)}<small>${esc(c.town)}</small></span></a>
     <nav class="topnav" aria-label="Navigation principale">
@@ -47,7 +54,10 @@ function header() {
       <a class="icon-link" href="${href}" aria-label="${label}" title="${label}">${icon('user', 20)}</a>
       ${s.clickCollect.enabled ? `<a class="btn btn--ink btn--sm topbar__cta" href="/#commander" data-basket-button>${icon('bag', 18)}<span>Commander</span><b class="count" data-basket-count ${count ? '' : 'hidden'}>${count}</b></a>` : ''}
     </div>
-  </div></header>`;
+  </div>
+  <div class="netbar" role="status">${icon('wifi', 16)}<span>Hors connexion : la carte reste consultable, les commandes reprendront avec le réseau.</span></div>
+  <div id="tracker-slot"></div>
+  </header>`;
 }
 
 function tabbar(path) {
@@ -64,9 +74,17 @@ function tabbar(path) {
 
 function footer() {
   const c = state.content;
+  const s = state.services;
   const tel = (c.phone || '').replace(/[^\d+]/g, '');
   return `<footer class="footer">
-    <div class="wrap">
+    <div class="footer__band">
+      <div class="wrap footer__call">
+        <p class="footer__claim">Une faim de burger&nbsp;? <em>On s’en occupe.</em></p>
+        <div class="footer__ctas">${s.clickCollect.enabled ? `<a class="btn btn--ink btn--lg" href="/#commander">${icon('bag')}Commander</a>` : ''}<a class="btn btn--outline-ink btn--lg" href="tel:${esc(tel)}">${icon('phone')}${esc(c.phone)}</a></div>
+      </div>
+      <p class="footer__sign" aria-hidden="true">${esc(c.restaurantName)}</p>
+    </div>
+    <div class="wrap footer__body">
       <div class="footer__top">
         <div class="footer__brand"><img src="/brand/logo-rond.webp" alt="" width="56" height="56" loading="lazy"><p><strong>${esc(c.restaurantName)}</strong><span>Burgers maison depuis 2015</span></p></div>
         <dl class="footer__info">
@@ -75,7 +93,6 @@ function footer() {
           <div><dt>Réserver ou commander</dt><dd><a class="footer__phone" href="tel:${esc(tel)}">${esc(c.phone)}</a></dd></div>
         </dl>
       </div>
-      <p class="footer__sign" aria-hidden="true">${esc(c.restaurantName)}</p>
       <div class="footer__legal"><span>© ${new Date().getFullYear()} ${esc(c.restaurantName)} · Fait maison à ${esc(c.town)}</span><nav aria-label="Liens utiles"><a href="/exposition">L’exposition</a><a href="/mentions-legales">Mentions légales et confidentialité</a></nav></div>
     </div>
   </footer>`;
@@ -94,6 +111,31 @@ function setupReveal(root) {
       if (entry.isIntersecting) { entry.target.classList.add('is-in'); io.unobserve(entry.target); }
     }
   }, { rootMargin: '0px 0px -6% 0px', threshold: 0.06 });
+  items.forEach((el) => io.observe(el));
+}
+
+// Chiffres qui défilent jusqu'à leur valeur quand ils apparaissent.
+function setupCounters(root) {
+  const items = root.querySelectorAll('[data-count]');
+  if (!items.length || !('IntersectionObserver' in window) || reducedMotion()) return;
+  const io = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      io.unobserve(entry.target);
+      const el = entry.target;
+      const end = Number(el.dataset.count);
+      if (!Number.isFinite(end)) continue;
+      const start = end >= 1000 ? end - 40 : 0;
+      const t0 = performance.now();
+      const tick = (now) => {
+        const k = Math.min(1, (now - t0) / 1100);
+        el.textContent = String(Math.round(start + (end - start) * (1 - (1 - k) ** 3)));
+        if (k < 1) requestAnimationFrame(tick);
+      };
+      el.textContent = String(start);
+      requestAnimationFrame(tick);
+    }
+  }, { threshold: 0.6 });
   items.forEach((el) => io.observe(el));
 }
 
@@ -153,7 +195,9 @@ export async function render(opts = {}) {
 
   page.mount?.(view.querySelector('.page') || view, { navigate, path, refreshView });
   setupReveal(view);
+  setupCounters(view);
   setupImages(view);
+  if (layout === 'public') syncTracker();
   // Administrateur : dépôt de photos aux emplacements du site (mode « Photos » à activer sur les pages publiques).
   if (state.user?.role === 'admin') {
     if (layout === 'admin') document.body.classList.add('photo-edit');
@@ -234,6 +278,25 @@ document.addEventListener('click', (event) => {
 });
 
 window.addEventListener('popstate', () => render());
+
+// Réseau : bandeau « hors connexion » et reprise automatique.
+function networkState() {
+  document.documentElement.classList.toggle('is-offline', navigator.onLine === false);
+}
+window.addEventListener('offline', networkState);
+window.addEventListener('online', () => { networkState(); toast('Connexion rétablie.'); });
+networkState();
+
+// Statut d'ouverture du bandeau du haut, mis à jour chaque minute sur toutes les pages.
+setInterval(() => {
+  if (!state.services) return;
+  const s = home.openStatus();
+  for (const el of $$('[data-live]')) {
+    el.classList.toggle('is-open', s.open);
+    el.classList.toggle('is-soon', Boolean(s.soon));
+    el.lastElementChild.textContent = s.text;
+  }
+}, 60000);
 
 // Site installable et carte consultable hors connexion.
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

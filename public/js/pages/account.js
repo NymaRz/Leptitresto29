@@ -1,8 +1,9 @@
 // Espace client : statut, fidélité, réservations et commandes (avec annulation), informations du compte.
 
-import { $, esc, money, slotLabel, statusBadge, icon, toast, ask, busy, parisNow, toMinutes } from '../util.js';
+import { $, esc, money, slotLabel, statusBadge, icon, toast, ask, busy, parisNow, toMinutes, orderSteps } from '../util.js';
 import { api } from '../api.js';
-import { state } from '../store.js';
+import { state, menuGroups, gourmandProduct } from '../store.js';
+import { reloadBasket } from './home.js';
 
 let history = null;
 
@@ -24,12 +25,44 @@ function reservationItem(r) {
   </li>`;
 }
 
+const ACTIVE = ['TO_PREPARE', 'PREPARING', 'READY'];
+const isToday = (o) => o.date === parisNow().date;
+
 function orderItem(o) {
-  return `<li class="${upcoming(o) && o.status !== 'CANCELLED' ? 'is-next' : ''}">
+  const live = ACTIVE.includes(o.status) && o.date >= parisNow().date;
+  return `<li class="${live ? 'is-next' : ''}">
     <div><strong>Retrait ${esc(slotLabel(o.date, o.time))}</strong><span>${money(o.subtotalCents)} · à régler sur place</span>
+      ${live && isToday(o) ? orderSteps(o.status) : ''}
       <p>${o.items.map((i) => `${i.quantity} × ${esc(i.productName)}`).join(' · ')}</p>${o.note ? `<p><em>« ${esc(o.note)} »</em></p>` : ''}</div>
-    <div class="history__side">${statusBadge(o.status)}${canCancel('orders', o) ? `<button type="button" class="btn btn--sm btn--ghost" data-cancel="orders" data-id="${o.id}">Annuler</button>` : ''}</div>
+    <div class="history__side">${statusBadge(o.status)}
+      ${canCancel('orders', o) ? `<button type="button" class="btn btn--sm btn--ghost" data-cancel="orders" data-id="${o.id}">Annuler</button>` : ''}
+      ${o.items.some((i) => i.productId) && state.services?.clickCollect?.enabled ? `<button type="button" class="btn btn--sm btn--ink" data-reorder="${o.id}">${icon('repeat', 16)}Recommander</button>` : ''}</div>
   </li>`;
+}
+
+// « Recommander » : le panier est rempli avec les produits encore à la carte, puis on choisit un créneau.
+function reorder(o) {
+  const gourmand = gourmandProduct();
+  const items = {};
+  const missing = [];
+  let gourmandLeft = 0;
+  for (const i of o.items) {
+    if (gourmand && i.productId === gourmand.id) { gourmandLeft += i.quantity; continue; }
+    if (state.products.some((p) => p.id === i.productId)) items[i.productId] = Math.min(12, (items[i.productId] || 0) + i.quantity);
+    else missing.push(i.productName);
+  }
+  // Option Gourmand : reportée sur les burgers de la commande, dans la limite des suppléments pris.
+  const eligible = new Set(menuGroups().filter((g) => g.gourmand).flatMap((g) => g.products.map((p) => p.id)));
+  const withGourmand = [];
+  for (const [id, qty] of Object.entries(items)) {
+    if (eligible.has(id) && qty <= gourmandLeft) { withGourmand.push(id); gourmandLeft -= qty; }
+  }
+  const count = Object.values(items).reduce((a, b) => a + b, 0);
+  if (!count) return toast('Ces produits ne sont plus à la carte.', 'error');
+  try { localStorage.setItem('pr29_panier', JSON.stringify({ items, gourmand: withGourmand })); } catch { return toast('Impossible de préparer le panier sur cet appareil.', 'error'); }
+  reloadBasket();
+  toast(`Panier prêt : ${count} article${count > 1 ? 's' : ''}. Choisissez votre créneau.${missing.length ? ` (${missing.join(', ')} : plus à la carte)` : ''}`);
+  return true;
 }
 
 export function render() {
@@ -93,6 +126,12 @@ export function mount(root, { navigate }) {
   const reload = () => navigate('/compte', true);
 
   root.addEventListener('click', async (event) => {
+    const again = event.target.closest('[data-reorder]');
+    if (again) {
+      const o = history?.orders.find((x) => x.id === again.dataset.reorder);
+      if (o && reorder(o)) navigate('/#commander');
+      return;
+    }
     const cancel = event.target.closest('[data-cancel]');
     if (cancel) {
       const isOrder = cancel.dataset.cancel === 'orders';

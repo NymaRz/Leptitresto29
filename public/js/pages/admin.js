@@ -7,6 +7,7 @@ import { shrinkImage } from '../photo-edit.js';
 
 const SECTIONS = [
   { id: '', label: 'Tableau de bord', icon: 'home' },
+  { id: 'cuisine', label: 'Cuisine en direct', icon: 'flame' },
   { id: 'clients', label: 'Clients', icon: 'users' },
   { id: 'creneaux', label: 'Services & créneaux', icon: 'sliders' },
   { id: 'caisse', label: 'Caisse L’Addition', icon: 'plug' },
@@ -19,7 +20,38 @@ const SECTIONS = [
 const CATEGORY_LABELS = { BURGER: 'Burgers, plats & formules', ACCOMPAGNEMENT: 'Accompagnements & p’tits plus', BOISSON: 'Boissons', DESSERT: 'Desserts' };
 const BLOCK_LABELS = { all: 'Réservations et click & collect', reservation: 'Réservations seulement', pickup: 'Click & collect seulement' };
 
-const data = { section: '', period: 'day', date: parisNow().date, overview: null, products: [], blocks: [], caisse: null, editing: null, exhibits: [], chift: null, chiftLocations: [] };
+const data = { section: '', period: 'day', date: parisNow().date, overview: null, kitchen: null, products: [], blocks: [], caisse: null, editing: null, exhibits: [], chift: null, chiftLocations: [] };
+
+// ---------- Alertes de la cuisine (son et notification) ----------
+
+const SOUND_KEY = 'pr29_cuisine_son';
+let audio = null;
+const soundOn = () => { try { return localStorage.getItem(SOUND_KEY) === '1'; } catch { return false; } };
+function beep() {
+  if (!soundOn()) return;
+  try {
+    audio ||= new (window.AudioContext || window.webkitAudioContext)();
+    const t = audio.currentTime;
+    for (const [freq, start] of [[880, 0], [1320, 0.18], [880, 0.5], [1320, 0.68]]) {
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, t + start);
+      gain.gain.exponentialRampToValueAtTime(0.35, t + start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + start + 0.16);
+      osc.connect(gain).connect(audio.destination);
+      osc.start(t + start);
+      osc.stop(t + start + 0.18);
+    }
+  } catch { /* son indisponible */ }
+}
+function notifyNew(text) {
+  beep();
+  if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+    try { new Notification('Le P’tit Resto 29', { body: text, icon: '/icons/icon-192.png', tag: 'pr29-admin' }); } catch { /* notification non affichée */ }
+  }
+}
 
 const isAdmin = () => state.user?.role === 'admin';
 
@@ -28,7 +60,8 @@ export async function load(path) {
   if (!SECTIONS.some((s) => s.id === data.section)) data.section = '';
   if (!isAdmin()) return;
   const tasks = [api(`/api/admin/overview?period=${data.period}&date=${data.date}`).then((r) => { data.overview = r; })];
-  if (data.section === 'carte') tasks.push(api('/api/admin/products').then((r) => { data.products = r.products; }));
+  if (data.section === 'carte' || data.section === 'cuisine') tasks.push(api('/api/admin/products').then((r) => { data.products = r.products; }));
+  if (data.section === 'cuisine') tasks.push(api(`/api/admin/overview?period=day&date=${parisNow().date}`).then((r) => { data.kitchen = r; }));
   if (data.section === 'creneaux') tasks.push(api('/api/admin/blocks').then((r) => { data.blocks = r.blocks; }));
   if (data.section === 'caisse') tasks.push(api('/api/admin/caisse').then((r) => { data.caisse = r; }), api('/api/admin/chift').then((r) => { data.chift = r; }));
   if (data.section === 'contenu' || data.section === 'carrousel') tasks.push(loadPublic());
@@ -108,6 +141,73 @@ function dashboard() {
     </div>`;
 }
 
+// ---------- Cuisine en direct ----------
+
+const KITCHEN_COLS = [['TO_PREPARE', 'À préparer'], ['PREPARING', 'En préparation'], ['READY', 'Prêtes']];
+const NEXT_STEP = { TO_PREPARE: ['PREPARING', 'Lancer en cuisine', 'btn--ink'], PREPARING: ['READY', 'Commande prête', 'btn--gold'], READY: ['COLLECTED', 'Retirée et payée', 'btn--ink'] };
+let freshIds = new Set();
+
+function sinceLabel(iso) {
+  if (!iso) return '';
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  return minutes < 1 ? 'à l’instant' : minutes < 60 ? `depuis ${minutes} min` : `depuis ${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`;
+}
+
+function kitchenCard(o) {
+  const now = parisNow();
+  const late = o.status !== 'READY' && o.date === now.date && toMinutes(o.time) < now.minutes;
+  const [next, label, tone] = NEXT_STEP[o.status];
+  return `<article class="kcard${late ? ' is-late' : ''}${freshIds.has(o.id) ? ' is-new' : ''}" data-kcard="${o.id}">
+    <div class="kcard__top"><span class="kcard__time">${esc(o.time.replace(':', 'h'))}</span><span class="kcard__since">${late ? 'En retard · ' : ''}${esc(sinceLabel(o.statusAt || o.createdAt))}</span></div>
+    <p class="kcard__who">${esc(o.name)} · <a href="tel:${esc(o.phone.replace(/[^\d+]/g, ''))}">${esc(o.phone)}</a></p>
+    <ul class="kcard__items">${o.items.map((i) => `<li><b>${i.quantity}</b> ${esc(i.productName)}</li>`).join('')}</ul>
+    ${o.note ? `<p class="kcard__note">« ${esc(o.note)} »</p>` : ''}
+    <p class="tiny">${money(o.subtotalCents)} à encaisser</p>
+    <div class="kcard__actions">
+      <button type="button" class="btn ${tone} btn--block" data-kitchen-next="${o.id}" data-status="${next}">${esc(label)}</button>
+      <button type="button" class="btn btn--ghost btn--sm" data-print="${o.id}">${icon('printer', 16)}Ticket</button>
+      ${o.status !== 'READY' ? `<button type="button" class="btn btn--ghost btn--sm" data-kitchen-next="${o.id}" data-status="CANCELLED">Annuler</button>` : ''}
+    </div>
+  </article>`;
+}
+
+function cuisine() {
+  const k = data.kitchen || { orders: [] };
+  const done = k.orders.filter((o) => o.status === 'COLLECTED');
+  const soldOutable = data.products.filter((p) => p.available && p.slug !== 'le-gourmand');
+  const notify = 'Notification' in window && Notification.permission === 'default';
+  return `${head('Cuisine en direct', 'Les commandes du jour.', 'Mise à jour toutes les 15 secondes. Un geste fait avancer la commande : le client suit son avancement en direct sur le site.')}
+    <div class="kitchen-bar">
+      <strong class="kitchen-bar__clock" data-clock>${esc(new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }).format(new Date()))}</strong>
+      <button type="button" class="btn btn--sm btn--ghost" data-sound aria-pressed="${soundOn()}">${icon('bell', 16)}${soundOn() ? 'Son activé' : 'Activer le son'}</button>
+      ${notify ? `<button type="button" class="btn btn--sm btn--ghost" data-admin-notify>${icon('bell', 16)}Notifications</button>` : ''}
+    </div>
+    <div class="kitchen">${KITCHEN_COLS.map(([status, title]) => {
+      const list = k.orders.filter((o) => o.status === status);
+      return `<section class="kitchen__col" data-col="${status}"><header><h2>${esc(title)}</h2><b class="count">${list.length}</b></header>
+        ${list.length ? list.map(kitchenCard).join('') : '<p class="kitchen__empty">Rien pour le moment.</p>'}</section>`;
+    }).join('')}</div>
+    <p class="kitchen-done">${done.length} commande${done.length > 1 ? 's' : ''} retirée${done.length > 1 ? 's' : ''} aujourd’hui · ${money(done.reduce((sum, o) => sum + o.subtotalCents, 0))} encaissés.</p>
+    <section class="card">
+      <header class="card__head"><p class="eyebrow">Rupture</p><h2>Épuisés aujourd’hui</h2><p>Un produit épuisé ne peut plus être commandé pour aujourd’hui ; il revient tout seul demain.</p></header>
+      <div class="soldout-row">${soldOutable.map((p) => `<label class="check-pill check-pill--danger"><input type="checkbox" data-soldout="${p.id}" ${p.soldOut ? 'checked' : ''}><span>${p.soldOut ? icon('close', 14) : ''}${esc(p.name)}</span></label>`).join('')}</div>
+    </section>`;
+}
+
+function printTicket(o) {
+  document.querySelector('.print-ticket')?.remove();
+  const box = document.createElement('div');
+  box.className = 'print-ticket';
+  box.innerHTML = `<h1>${esc(state.content?.restaurantName || 'Le P’tit Resto 29')}</h1>
+    <p><strong>Retrait ${esc(o.time.replace(':', 'h'))}</strong> · ${esc(dateFull(o.date))}</p>
+    <p>${esc(o.name)} · ${esc(o.phone)}</p>
+    <ul>${o.items.map((i) => `<li><strong>${i.quantity} ×</strong> ${esc(i.productName)}</li>`).join('')}</ul>
+    ${o.note ? `<p><strong>Note :</strong> ${esc(o.note)}</p>` : ''}
+    <p>Total à encaisser : <strong>${money(o.subtotalCents)}</strong></p>`;
+  document.body.append(box);
+  window.print();
+}
+
 // ---------- Clients ----------
 
 function clients() {
@@ -160,6 +260,7 @@ function creneaux() {
         <label class="field"><span>Intervalle entre créneaux</span><select class="select" name="slotIntervalMinutes">${[5, 10, 15, 20, 30].map((v) => `<option value="${v}" ${s.slotIntervalMinutes === v ? 'selected' : ''}>${v} minutes</option>`).join('')}</select></label>
         <label class="field"><span>Réservations par créneau</span><input name="reservationCapacity" type="number" min="1" max="30" required value="${s.reservationCapacity}"></label>
         <label class="field"><span>Retraits par créneau</span><input name="pickupCapacity" type="number" min="1" max="80" required value="${s.pickupCapacity}"></label>
+        <label class="field"><span>Délai de préparation <small>(minutes avant un retrait)</small></span><input name="pickupLeadMinutes" type="number" min="0" max="240" required value="${s.pickupLeadMinutes ?? 15}"></label>
         <label class="field"><span>Midi : début</span><input name="lunchStartMinutes" type="time" required value="${clock(s.lunchStartMinutes)}"></label>
         <label class="field"><span>Midi : fin</span><input name="lunchEndMinutes" type="time" required value="${clock(s.lunchEndMinutes)}"></label>
         <label class="field"><span>Soir : début</span><input name="dinnerStartMinutes" type="time" required value="${clock(s.dinnerStartMinutes)}"></label>
@@ -310,6 +411,7 @@ function carte() {
           <div class="row__thumb" data-photo-slot="product:${x.id}" data-photo-label="${x.image ? 'Changer' : 'Photo'}" ${x.image ? 'data-photo-removable="1"' : ''}>${x.image ? `<img src="${esc(safeImage(x.image))}" alt="" loading="lazy">` : icon('image', 20)}</div>
           <div class="row__body"><strong>${esc(x.name)} · ${money(x.priceCents)}</strong><span>${esc(x.description)}</span></div>
           <div class="row__side">
+            ${x.available ? `<label class="check-pill check-pill--danger" title="Épuisé pour aujourd’hui seulement"><input type="checkbox" data-soldout="${x.id}" ${x.soldOut ? 'checked' : ''}><span>Épuisé aujourd’hui</span></label>` : ''}
             <label class="mini-switch" title="Disponible"><input type="checkbox" role="switch" data-toggle-product="${x.id}" ${x.available ? 'checked' : ''} aria-label="${esc(x.name)} disponible"><span class="switch" aria-hidden="true"></span></label>
             <button type="button" class="icon-btn" data-edit-product="${x.id}" aria-label="Modifier ${esc(x.name)}">${icon('edit', 18)}</button>
             <button type="button" class="icon-btn icon-btn--danger" data-delete-product="${x.id}" aria-label="Supprimer ${esc(x.name)}">${icon('trash', 18)}</button>
@@ -421,7 +523,7 @@ function compte() {
 // ---------- Rendu ----------
 
 function sectionHtml() {
-  return { '': dashboard, clients, creneaux, caisse, carte, contenu, carrousel, exposition, compte }[data.section]();
+  return { '': dashboard, cuisine, clients, creneaux, caisse, carte, contenu, carrousel, exposition, compte }[data.section]();
 }
 
 function layout() {
@@ -442,11 +544,15 @@ export function render() {
 }
 
 let pollTimer = null;
+let kitchenTimer = null;
+let clockTimer = null;
 let knownIds = null;
 window.addEventListener('focus', () => { document.title = document.title.replace(/^\(\d+\) /, ''); });
 
 export function unmount() {
   clearInterval(pollTimer);
+  clearInterval(kitchenTimer);
+  clearInterval(clockTimer);
   pollTimer = null;
   document.title = document.title.replace(/^\(\d+\) /, '');
 }
@@ -454,6 +560,45 @@ export function unmount() {
 export function mount(root) {
   if (!isAdmin()) return;
   clearInterval(pollTimer);
+  clearInterval(kitchenTimer);
+  clearInterval(clockTimer);
+  if (data.section === 'cuisine') {
+    let known = new Set((data.kitchen?.orders || []).map((o) => o.id));
+    const paintKitchen = () => {
+      const active = document.activeElement;
+      if (document.querySelector('dialog[open]') || (active && root.contains(active) && active.matches('input'))) return;
+      const y = window.scrollY;
+      root.innerHTML = layout();
+      window.scrollTo(0, y);
+    };
+    kitchenTimer = setInterval(async () => {
+      if (document.querySelector('dialog[open]')) return;
+      try {
+        const fresh = await api(`/api/admin/overview?period=day&date=${parisNow().date}`);
+        const added = fresh.orders.filter((o) => !known.has(o.id));
+        known = new Set(fresh.orders.map((o) => o.id));
+        freshIds = new Set(added.map((o) => o.id));
+        const changed = JSON.stringify(fresh.orders) !== JSON.stringify(data.kitchen?.orders);
+        data.kitchen = fresh;
+        if (added.length) {
+          const text = `${added.length} nouvelle${added.length > 1 ? 's' : ''} commande${added.length > 1 ? 's' : ''} : retrait ${added.map((o) => o.time.replace(':', 'h')).join(', ')}.`;
+          toast(text);
+          notifyNew(text);
+        }
+        if (changed) paintKitchen();
+      } catch { /* nouvel essai au prochain passage */ }
+    }, 15000);
+    // Horloge et durées « depuis » rafraîchies chaque minute.
+    clockTimer = setInterval(() => {
+      const clockEl = root.querySelector('[data-clock]');
+      if (clockEl) clockEl.textContent = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }).format(new Date());
+      for (const card of root.querySelectorAll('[data-kcard]')) {
+        const o = data.kitchen?.orders.find((x) => x.id === card.dataset.kcard);
+        const since = card.querySelector('.kcard__since');
+        if (o && since) since.textContent = (card.classList.contains('is-late') ? 'En retard · ' : '') + sinceLabel(o.statusAt || o.createdAt);
+      }
+    }, 30000);
+  }
   const idsOf = (o) => new Set([...o.reservations.map((r) => r.id), ...o.orders.map((x) => x.id), ...o.customers.map((c) => c.id)]);
   knownIds = data.overview ? idsOf(data.overview) : null;
 
@@ -480,6 +625,7 @@ export function mount(root) {
         const clients = fresh.customers.filter((x) => added.includes(x.id)).length;
         const parts = [orders && `${orders} commande${orders > 1 ? 's' : ''}`, resas && `${resas} réservation${resas > 1 ? 's' : ''}`, clients && `${clients} inscription${clients > 1 ? 's' : ''}`].filter(Boolean);
         toast(`Nouveau : ${parts.join(', ')}.`);
+        if (orders) notifyNew(`Nouveau : ${parts.join(', ')}.`);
         const n = Number((document.title.match(/^\((\d+)\)/) || [0, 0])[1]) + added.length;
         document.title = `(${n}) ` + document.title.replace(/^\(\d+\) /, '');
       }
@@ -499,6 +645,31 @@ export function mount(root) {
 
   root.addEventListener('click', async (event) => {
     const t = event.target;
+    const sound = t.closest('[data-sound]');
+    if (sound) {
+      const on = !soundOn();
+      try { localStorage.setItem(SOUND_KEY, on ? '1' : '0'); } catch { /* réglage non mémorisé */ }
+      if (on) beep();
+      toast(on ? 'Son activé : un signal retentit à chaque nouvelle commande.' : 'Son coupé.');
+      return refresh();
+    }
+    if (t.closest('[data-admin-notify]')) {
+      try { await Notification.requestPermission(); } catch { /* navigateur sans notifications */ }
+      return refresh();
+    }
+    const printBtn = t.closest('[data-print]');
+    if (printBtn) {
+      const o = data.kitchen?.orders.find((x) => x.id === printBtn.dataset.print);
+      if (o) printTicket(o);
+      return;
+    }
+    const step = t.closest('[data-kitchen-next]');
+    if (step) {
+      const status = step.dataset.status;
+      if (status === 'CANCELLED' && !(await ask({ title: 'Annuler cette commande ?', message: 'Le créneau sera libéré et le client verra la commande annulée.', confirmLabel: 'Annuler la commande', danger: true }))) return;
+      return run(step, () => api(`/api/admin/orders/${step.dataset.kitchenNext}`, { method: 'PATCH', body: { status } }),
+        { PREPARING: 'Commande lancée en cuisine.', READY: 'Commande prête : le client est prévenu sur le site.', COLLECTED: 'Commande retirée. Points de fidélité crédités.', CANCELLED: 'Commande annulée.' }[status]);
+    }
     const period = t.closest('[data-period]');
     if (period) { data.period = period.dataset.period; return run(null, async () => {}); }
     const customer = t.closest('[data-customer]');
@@ -589,6 +760,11 @@ export function mount(root) {
       const labels = { requireValidation: on ? 'Validation manuelle activée.' : 'Les nouveaux comptes seront validés automatiquement.' };
       return run(null, () => api('/api/admin/services', { method: 'PATCH', body: { [t.dataset.service]: on } }), labels[t.dataset.service] || (on ? 'Service ouvert sur le site.' : 'Service fermé sur le site.'));
     }
+    if (t.matches('[data-soldout]')) {
+      const on = t.checked;
+      const name = data.products.find((x) => x.id === t.dataset.soldout)?.name || 'Produit';
+      return run(null, () => api(`/api/admin/products/${t.dataset.soldout}/soldout`, { method: 'PATCH', body: { soldOut: on } }), on ? `${name} : épuisé pour aujourd’hui.` : `${name} : de nouveau disponible.`);
+    }
     if (t.matches('[data-toggle-product]')) {
       const p = data.products.find((x) => x.id === t.dataset.toggleProduct);
       return run(null, () => api(`/api/admin/products/${p.id}`, { method: 'PATCH', body: { ...p, available: t.checked } }), t.checked ? 'Produit disponible.' : 'Produit masqué.');
@@ -620,6 +796,7 @@ export function mount(root) {
     if (form.id === 'settings-form') {
       return run(button, () => api('/api/admin/settings', { method: 'PATCH', body: {
         slotIntervalMinutes: Number(fd.get('slotIntervalMinutes')), reservationCapacity: Number(fd.get('reservationCapacity')), pickupCapacity: Number(fd.get('pickupCapacity')),
+        pickupLeadMinutes: Number(fd.get('pickupLeadMinutes')),
         lunchStartMinutes: minutes(fd.get('lunchStartMinutes')), lunchEndMinutes: minutes(fd.get('lunchEndMinutes')),
         dinnerStartMinutes: minutes(fd.get('dinnerStartMinutes')), dinnerEndMinutes: minutes(fd.get('dinnerEndMinutes')),
         openWeekdays: fd.getAll('weekdays').map(Number),

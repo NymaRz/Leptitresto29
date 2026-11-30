@@ -99,9 +99,15 @@ const PICKUP = r.data.slots.find((s) => s.available)?.time;
 const burger = products.find((p) => p.slug === 'le-p-tit-cheese');
 const gourmand = products.find((p) => p.slug === 'le-gourmand');
 const items = [{ productId: burger.id, quantity: 2 }, { productId: gourmand.id, quantity: 1 }];
-r = await customer('/api/orders', { method: 'POST', body: { date: DATE, time: PICKUP, note: 'Sans oignons', items } });
+const REQUEST = `essai-${Date.now()}`;
+r = await customer('/api/orders', { method: 'POST', body: { date: DATE, time: PICKUP, note: 'Sans oignons', items, requestId: REQUEST } });
 check('commande', r.status === 201 && r.data.order.subtotalCents === burger.priceCents * 2 + gourmand.priceCents, JSON.stringify(r.data));
 const orderId = r.data.order?.id;
+check('commande : identifiant produit renvoyé', r.data.order?.items?.[0]?.productId === burger.id);
+r = await customer('/api/orders', { method: 'POST', body: { date: DATE, time: PICKUP, note: 'Sans oignons', items, requestId: REQUEST } });
+check('double envoi → même commande, pas de doublon', r.status === 200 && r.data.duplicate === true && r.data.order.id === orderId, JSON.stringify(r.data));
+r = await customer('/api/orders', { method: 'POST', body: { date: DATE, time: PICKUP, note: '', items, requestId: 'x' } });
+check('identifiant de requête invalide → 400', r.status === 400);
 r = await customer('/api/orders', { method: 'POST', body: { date: DATE, time: PICKUP, note: '', items: [{ productId: burger.id, quantity: 1 }] } });
 check('2e commande sur le créneau', r.status === 201);
 r = await customer('/api/orders', { method: 'POST', body: { date: DATE, time: PICKUP, note: '', items: [{ productId: burger.id, quantity: 1 }] } });
@@ -113,11 +119,40 @@ check('produit inconnu → 400', r.status === 400);
 r = await customer('/api/slots?kind=pickup&date=' + DATE);
 check('créneau complet affiché', r.data.slots.find((s) => s.time === PICKUP)?.available === false);
 
+// Délai de préparation : aujourd'hui, aucun retrait possible dans les minutes qui viennent.
+r = await customer('/api/slots?kind=pickup&date=' + paris);
+{
+  const now = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+  const nowMin = Number(now.slice(0, 2)) * 60 + Number(now.slice(3, 5));
+  const lead = originalSettings.pickupLeadMinutes ?? 15;
+  const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  const coherent = r.status === 200 && r.data.slots.every((s) => (toMin(s.time) <= nowMin ? !s.available
+    : toMin(s.time) <= nowMin + lead ? !s.available && s.reason === 'trop tôt' : true));
+  check('délai de préparation respecté', coherent, JSON.stringify(r.data.slots?.slice(0, 4)));
+}
+
+// Produit épuisé aujourd'hui
+r = await customer(`/api/admin/products/${burger.id}/soldout`, { method: 'PATCH', body: { soldOut: true } });
+check('épuisé : réservé au restaurant → 403', r.status === 403);
+r = await admin(`/api/admin/products/${burger.id}/soldout`, { method: 'PATCH', body: { soldOut: true } });
+check('épuisé aujourd’hui (admin)', r.status === 200 && r.data.soldOutIds.includes(burger.id));
+r = await guest('/api/catalog');
+check('épuisé visible sur la carte', r.data.products.find((x) => x.id === burger.id)?.soldOut === true);
+r = await customer('/api/orders', { method: 'POST', body: { date: paris, time: '12:00', note: '', items: [{ productId: burger.id, quantity: 1 }] } });
+check('commande du jour avec produit épuisé → 409', r.status === 409 && /épuisé/.test(r.data.error), JSON.stringify(r.data));
+r = await admin(`/api/admin/products/${burger.id}/soldout`, { method: 'PATCH', body: { soldOut: false } });
+r = await guest('/api/catalog');
+check('épuisé retiré', r.data.products.find((x) => x.id === burger.id)?.soldOut === false);
+
 // Réservations
 r = await customer('/api/slots?kind=reservation&date=' + DATE);
 const TABLE = r.data.slots.find((s) => s.available && s.time >= '19:00')?.time;
-r = await customer('/api/reservations', { method: 'POST', body: { phone: '06 12 34 56 78', guests: 4, date: DATE, time: TABLE, note: 'Poussette' } });
+const BOOKING_REQUEST = `table-${Date.now()}`;
+r = await customer('/api/reservations', { method: 'POST', body: { phone: '06 12 34 56 78', guests: 4, date: DATE, time: TABLE, note: 'Poussette', requestId: BOOKING_REQUEST } });
 check('réservation', r.status === 201 && r.data.reservation.status === 'CONFIRMED');
+const bookingId = r.data.reservation?.id;
+r = await customer('/api/reservations', { method: 'POST', body: { phone: '06 12 34 56 78', guests: 4, date: DATE, time: TABLE, note: 'Poussette', requestId: BOOKING_REQUEST } });
+check('double envoi de réservation → même réservation', r.status === 200 && r.data.duplicate === true && r.data.reservation.id === bookingId);
 r = await customer('/api/reservations', { method: 'POST', body: { phone: '06 12 34 56 78', guests: 2, date: DATE, time: TABLE, note: '' } });
 check('créneau de réservation complet → 409', r.status === 409);
 r = await customer('/api/reservations', { method: 'POST', body: { phone: '06 12 34 56 78', guests: 40, date: DATE, time: '19:45', note: '' } });
@@ -131,12 +166,21 @@ check('historique client', r.status === 200 && r.data.reservations.length === 1 
 r = await admin('/api/admin/overview?period=week&date=' + DATE);
 check('vue semaine', r.status === 200 && r.data.orders.filter((o) => o.email === email).length === 2 && r.data.reservations.some((x) => x.email === email));
 const reservation = r.data.reservations.find((x) => x.email === email);
+check('vue admin : heure de statut', r.data.orders.every((o) => 'statusAt' in o && 'createdAt' in o));
+r = await customer('/api/me/active');
+check('suivi : commandes en cours', r.status === 200 && r.data.orders.length === 2 && r.data.orders.every((o) => o.status === 'TO_PREPARE' && o.statusAt));
 r = await admin('/api/admin/orders/' + orderId, { method: 'PATCH', body: { status: 'READY' } });
 check('commande prête', r.status === 200);
+r = await customer('/api/me/active');
+check('suivi : statut « prête » visible par le client', r.data.orders.find((o) => o.id === orderId)?.status === 'READY');
 r = await admin('/api/admin/orders/' + orderId, { method: 'PATCH', body: { status: 'COLLECTED' } });
 check('commande retirée', r.status === 200);
 r = await admin('/api/admin/orders/' + orderId, { method: 'PATCH', body: { status: 'PREPARING' } });
 check('commande clôturée → 409', r.status === 409);
+r = await customer('/api/me/active');
+check('suivi : commande retirée sortie du suivi', !r.data.orders.some((o) => o.id === orderId) && r.data.orders.length === 1);
+r = await guest('/api/me/active');
+check('suivi sans compte → 401', r.status === 401);
 r = await customer('/api/session');
 check('points de fidélité', r.data.user.loyaltyPoints === Math.floor((burger.priceCents * 2 + gourmand.priceCents) / 100), String(r.data.user.loyaltyPoints));
 r = await admin('/api/admin/reservations/' + reservation.id, { method: 'PATCH', body: { status: 'CANCELLED' } });
@@ -215,8 +259,9 @@ const blockId = r.data.block?.id;
 r = await customer('/api/slots?kind=reservation&date=' + DATE);
 check('créneau fermé aux réservations', r.data.slots.find((x) => x.time === '19:45')?.reason === 'fermé');
 r = await customer('/api/slots?kind=pickup&date=' + DATE);
-check('même créneau ouvert au retrait', r.data.slots.find((x) => x.time === '19:45')?.available === true);
+check('même créneau pas fermé au retrait', r.data.slots.find((x) => x.time === '19:45')?.reason !== 'fermé'); // il peut être complet si la base locale a déjà servi
 await admin('/api/admin/blocks/' + blockId, { method: 'DELETE' });
+const beforeDay = JSON.stringify((await customer('/api/slots?kind=reservation&date=' + DATE)).data.slots.map((x) => [x.time, x.available]));
 r = await admin('/api/admin/blocks', { method: 'POST', body: { date: DATE, kind: 'all', reason: 'Fermeture exceptionnelle' } });
 const dayBlock = r.data.block?.id;
 r = await customer('/api/slots?kind=pickup&date=' + DATE);
@@ -227,7 +272,7 @@ r = await admin('/api/admin/blocks');
 check('liste des fermetures', r.data.blocks.some((b) => b.id === dayBlock));
 await admin('/api/admin/blocks/' + dayBlock, { method: 'DELETE' });
 r = await customer('/api/slots?kind=reservation&date=' + DATE);
-check('journée rouverte', r.data.slots.find((x) => x.time === '19:45')?.available === true);
+check('journée rouverte (créneaux comme avant la fermeture)', JSON.stringify(r.data.slots.map((x) => [x.time, x.available])) === beforeDay);
 
 // Connecteur caisse (L'Addition)
 const caisse = (path, opts = {}) => fetch(BASE + path, { ...opts, headers: { 'content-type': 'application/json', ...(opts.headers || {}) } }).then(async (res) => ({ status: res.status, data: await res.json() }));
@@ -236,30 +281,38 @@ check('caisse sans jeton → 401', r.status === 401);
 r = await caisse('/api/caisse/v1/creneaux', { method: 'PUT', headers: { authorization: 'Bearer mauvais' }, body: JSON.stringify({ date: DATE, slots: [] }) });
 check('caisse mauvais jeton → 401', r.status === 401);
 const auth = { authorization: 'Bearer ' + CAISSE_TOKEN };
-r = await caisse('/api/caisse/v1/creneaux', { method: 'PUT', headers: auth, body: JSON.stringify({ date: DATE, slots: [{ time: '20:00', reservations: 3, couverts: 10 }, { time: '20:05', reservations: 2, couverts: 6 }] }) });
+// Créneau du soir encore libre sur le site : la recette reste valable quand la base locale a déjà servi.
+r = await customer('/api/slots?kind=reservation&date=' + DATE);
+const plusMinutes = (t, m) => { const x = Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) + m; return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`; };
+const CT = r.data.slots.filter((x) => x.available && x.time >= '19:00').map((x) => x.time)[0] || r.data.slots.find((x) => x.available)?.time;
+const CT5 = plusMinutes(CT, 5);
+const CTN = plusMinutes(CT, 15);
+const pickupBefore = (await customer('/api/slots?kind=pickup&date=' + DATE)).data.slots.find((x) => x.time === CT)?.available;
+r = await caisse('/api/caisse/v1/creneaux', { method: 'PUT', headers: auth, body: JSON.stringify({ date: DATE, slots: [{ time: CT, reservations: 3, couverts: 10 }, { time: CT5, reservations: 2, couverts: 6 }] }) });
 check('caisse : envoi des créneaux', r.status === 200 && r.data.slots === 2);
 r = await customer('/api/slots?kind=reservation&date=' + DATE);
-check('connecteur désactivé : créneau ouvert', r.data.slots.find((x) => x.time === '20:00')?.available === true);
+check('connecteur désactivé : créneau ouvert', r.data.slots.find((x) => x.time === CT)?.available === true);
+const freeNext = r.data.slots.find((x) => x.time === CTN)?.available; // dépend des recettes déjà jouées sur la base locale
 r = await admin('/api/admin/caisse', { method: 'PATCH', body: { enabled: true, reservationThreshold: 4, coversThreshold: 0, blockReservations: true, blockPickup: false } });
 check('seuils caisse', r.status === 200);
 r = await customer('/api/slots?kind=reservation&date=' + DATE);
-check('créneau saturé en caisse fermé (20:00 + 20:05 = 5 résas)', r.data.slots.find((x) => x.time === '20:00')?.reason === 'complet' && r.data.slots.find((x) => x.time === '20:15')?.available === true);
+check('créneau saturé en caisse fermé (2 envois dans le créneau = 5 résas)', r.data.slots.find((x) => x.time === CT)?.reason === 'complet' && r.data.slots.find((x) => x.time === CTN)?.available === freeNext);
 r = await customer('/api/slots?kind=pickup&date=' + DATE);
-check('retrait non concerné', r.data.slots.find((x) => x.time === '20:00')?.available === true);
-r = await customer('/api/reservations', { method: 'POST', body: { phone: '06 12 34 56 78', guests: 2, date: DATE, time: '20:00', note: '' } });
+check('retrait non concerné', r.data.slots.find((x) => x.time === CT)?.available === pickupBefore);
+r = await customer('/api/reservations', { method: 'POST', body: { phone: '06 12 34 56 78', guests: 2, date: DATE, time: CT, note: '' } });
 check('réservation refusée sur créneau saturé → 409', r.status === 409);
 r = await caisse('/api/caisse/v1/creneaux?date=' + DATE, { headers: auth });
-check('caisse : vue des créneaux', r.status === 200 && r.data.slots.find((x) => x.time === '20:00')?.motif === 'caisse');
+check('caisse : vue des créneaux', r.status === 200 && r.data.slots.find((x) => x.time === CT)?.motif === 'caisse');
 r = await caisse('/api/caisse/v1/reservations?date=' + DATE, { headers: auth });
 check('caisse : réservations du site', r.status === 200 && Array.isArray(r.data.reservations));
 r = await caisse('/api/caisse/v1/commandes?date=' + DATE, { headers: auth });
 check('caisse : commandes du site', r.status === 200 && r.data.commandes.some((c) => c.articles.length));
 r = await admin('/api/admin/caisse');
 check('admin : état du connecteur', r.status === 200 && r.data.tokenConfigured === true && r.data.lastSync?.date === DATE && r.data.days.some((d) => d.date === DATE));
-r = await caisse('/api/caisse/v1/creneaux', { method: 'PUT', headers: auth, body: JSON.stringify({ date: DATE, reservations: [{ time: '20:00', couverts: 2 }] }) });
+r = await caisse('/api/caisse/v1/creneaux', { method: 'PUT', headers: auth, body: JSON.stringify({ date: DATE, reservations: [{ time: CT, couverts: 2 }] }) });
 check('caisse : format liste', r.status === 200);
 r = await customer('/api/slots?kind=reservation&date=' + DATE);
-check('créneau rouvert sous le seuil', r.data.slots.find((x) => x.time === '20:00')?.available === true);
+check('créneau rouvert sous le seuil', r.data.slots.find((x) => x.time === CT)?.available === true);
 await caisse('/api/caisse/v1/creneaux', { method: 'PUT', headers: auth, body: JSON.stringify({ date: DATE, slots: [] }) });
 await admin('/api/admin/caisse', { method: 'PATCH', body: { enabled: false, reservationThreshold: 4, coversThreshold: 0, blockReservations: true, blockPickup: true } });
 

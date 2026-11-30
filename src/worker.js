@@ -27,6 +27,7 @@ const CONTENT_FIELDS = {
 };
 const DEFAULT_SETTINGS = {
   slotIntervalMinutes: 15, reservationCapacity: 1, pickupCapacity: 5,
+  pickupLeadMinutes: 15, // délai minimum entre la commande et le retrait
   lunchStartMinutes: 720, lunchEndMinutes: 810, dinnerStartMinutes: 1140, dinnerEndMinutes: 1260,
   openWeekdays: [2, 3, 4, 5],
   requireValidation: true,
@@ -36,6 +37,8 @@ const DEFAULT_SETTINGS = {
 const DEFAULT_CAISSE = { enabled: false, reservationThreshold: 4, coversThreshold: 0, blockReservations: true, blockPickup: true };
 const BLOCK_KINDS = ['all', 'reservation', 'pickup'];
 const MAX_GUESTS = 18;
+const ACTIVE_ORDER_STATUSES = ['TO_PREPARE', 'PREPARING', 'READY'];
+const REQUEST_ID = /^[\w-]{8,64}$/;
 const IMAGE_TYPES = {
   'image/png': { ext: 'png', magic: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
   'image/jpeg': { ext: 'jpg', magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
@@ -309,13 +312,21 @@ async function listSlides(env) {
   return results.map((s) => ({ id: s.id, title: s.title, image: s.image, objectKey: s.object_key, sortOrder: s.sort_order }));
 }
 
+// Produits épuisés : valables pour la journée en cours seulement (remis à zéro le lendemain).
+async function soldOutIds(env) {
+  const cfg = await getConfig(env, 'soldout', { date: '', ids: [] });
+  return new Set(cfg.date === parisNow().date ? cfg.ids : []);
+}
+
 async function listProducts(env, includeHidden) {
   const { results } = await env.DB.prepare(
     `SELECT * FROM products ${includeHidden ? '' : 'WHERE available = 1'} ORDER BY category, sort_order, name`,
   ).all();
+  const soldOut = await soldOutIds(env);
   return results.map((p) => ({
     id: p.id, slug: p.slug, name: p.name, description: p.description, category: p.category,
     priceCents: p.price_cents, available: !!p.available, sortOrder: p.sort_order, image: p.image || null,
+    soldOut: soldOut.has(p.id),
   }));
 }
 
@@ -378,6 +389,7 @@ async function slotView(env, settings, date) {
   return times.map((t) => {
     const time = clock(t);
     const past = date < now.date || (date === now.date && t <= now.minutes);
+    const tooSoon = date === now.date && t <= now.minutes + (settings.pickupLeadMinutes ?? 15);
     const caisseLoad = load[t] || { reservations: 0, covers: 0 };
     const caisseFull = caisse.enabled && (
       (caisse.reservationThreshold > 0 && caisseLoad.reservations >= caisse.reservationThreshold)
@@ -386,6 +398,7 @@ async function slotView(env, settings, date) {
     const state = (kind, count, capacity, enabled, caisseApplies) => {
       if (!enabled) return { available: false, reason: 'fermé' };
       if (past) return { available: false, reason: 'passé' };
+      if (kind === 'pickup' && tooSoon) return { available: false, reason: 'trop tôt' };
       const b = block(kind);
       if (b) return { available: false, reason: 'fermé', blockedBy: 'restaurant', note: b.reason };
       if (caisseFull && caisseApplies) return { available: false, reason: 'complet', blockedBy: 'caisse' };
@@ -427,6 +440,20 @@ async function assertSlotOpen(env, kind, date, time) {
   if (!slot) throw new HttpError(400, 'Ce créneau ne fait pas partie des horaires du restaurant.');
   if (!slot.available) throw new HttpError(409, 'Ce créneau est complet. Choisissez-en un autre.');
   return capacity;
+}
+
+function requestIdOf(body) {
+  if (body.requestId === undefined || body.requestId === null || body.requestId === '') return null;
+  const v = String(body.requestId);
+  if (!REQUEST_ID.test(v)) throw new HttpError(400, 'Identifiant de requête invalide.');
+  return v;
+}
+
+async function findOrder(env, userId, requestId) {
+  const o = await env.DB.prepare('SELECT id, date, time, note, status, subtotal_cents FROM orders WHERE user_id = ? AND request_id = ?').bind(userId, requestId).first();
+  if (!o) return null;
+  const items = await orderItems(env, [o.id]);
+  return { id: o.id, date: o.date, time: o.time, note: o.note, status: o.status, subtotalCents: o.subtotal_cents, items: items[o.id] || [] };
 }
 
 // ---------- Routes ----------
@@ -532,6 +559,12 @@ async function handleApi(request, env, url) {
     const services = await getConfig(env, 'settings', DEFAULT_SETTINGS);
     if (!services.clickCollectEnabled) throw new HttpError(409, services.clickCollectMessage || 'Le click & collect est fermé pour le moment.');
     const body = await readJson(request);
+    const requestId = requestIdOf(body);
+    // Anti-doublon : un même envoi (double clic, réseau qui reprend) renvoie la commande déjà créée.
+    if (requestId) {
+      const existing = await findOrder(env, user.id, requestId);
+      if (existing) return json({ order: existing, duplicate: true });
+    }
     const date = String(body.date || '');
     const time = String(body.time || '');
     const note = text(body.note, { field: 'La précision', max: 300 });
@@ -547,25 +580,38 @@ async function handleApi(request, env, url) {
       `SELECT id, name, price_cents FROM products WHERE available = 1 AND id IN (${ids.map(() => '?').join(',')})`,
     ).bind(...ids).all();
     if (products.length !== ids.length) throw new HttpError(400, "Un produit du panier n'est plus disponible. Rechargez la page.");
+    if (date === parisNow().date) {
+      const soldOut = await soldOutIds(env);
+      const gone = products.filter((p) => soldOut.has(p.id));
+      if (gone.length) throw new HttpError(409, `${gone.map((p) => p.name).join(', ')} : épuisé aujourd'hui. Retirez-le du panier ou choisissez un autre jour.`);
+    }
     products.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id)); // ordre du panier
     const subtotal = products.reduce((sum, p) => sum + p.price_cents * quantities.get(p.id), 0);
     const capacity = await assertSlotOpen(env, 'pickup', date, time);
     const id = crypto.randomUUID();
     const statements = [
       env.DB.prepare(
-        `INSERT INTO orders (id, user_id, date, time, note, status, subtotal_cents)
-         SELECT ?, ?, ?, ?, ?, 'TO_PREPARE', ?
+        `INSERT INTO orders (id, user_id, date, time, note, status, subtotal_cents, request_id, status_at)
+         SELECT ?, ?, ?, ?, ?, 'TO_PREPARE', ?, ?, ?
          WHERE (SELECT COUNT(*) FROM orders WHERE date = ? AND time = ? AND status <> 'CANCELLED') < ?`,
-      ).bind(id, user.id, date, time, note, subtotal, date, time, capacity),
+      ).bind(id, user.id, date, time, note, subtotal, requestId, new Date().toISOString(), date, time, capacity),
       ...products.map((p) => env.DB.prepare(
         `INSERT INTO order_items (order_id, product_id, product_name, unit_price_cents, quantity)
          SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM orders WHERE id = ?)`,
       ).bind(id, p.id, p.name, p.price_cents, quantities.get(p.id), id)),
     ];
-    const results = await env.DB.batch(statements);
+    let results;
+    try {
+      results = await env.DB.batch(statements);
+    } catch (error) {
+      // Deux envois identiques arrivés en même temps : l'index unique a refusé le second.
+      const existing = requestId && await findOrder(env, user.id, requestId);
+      if (existing) return json({ order: existing, duplicate: true });
+      throw error;
+    }
     if (!results[0].meta.changes) throw new HttpError(409, "Ce créneau vient d'être complété. Choisissez-en un autre.");
     return json({
-      order: { id, date, time, note, status: 'TO_PREPARE', subtotalCents: subtotal, items: products.map((p) => ({ productName: p.name, quantity: quantities.get(p.id) })) },
+      order: { id, date, time, note, status: 'TO_PREPARE', subtotalCents: subtotal, items: products.map((p) => ({ productId: p.id, productName: p.name, quantity: quantities.get(p.id) })) },
     }, 201);
   }
 
@@ -574,6 +620,12 @@ async function handleApi(request, env, url) {
     const services = await getConfig(env, 'settings', DEFAULT_SETTINGS);
     if (!services.reservationsEnabled) throw new HttpError(409, services.reservationsMessage || 'Les réservations en ligne sont fermées pour le moment.');
     const body = await readJson(request);
+    const requestId = requestIdOf(body);
+    const findSame = () => env.DB.prepare('SELECT id, date, time, guests, note, status FROM reservations WHERE user_id = ? AND request_id = ?').bind(user.id, requestId).first();
+    if (requestId) {
+      const existing = await findSame();
+      if (existing) return json({ reservation: existing, duplicate: true, notification: { sent: false } });
+    }
     const date = String(body.date || '');
     const time = String(body.time || '');
     const phone = phoneNumber(body.phone);
@@ -581,13 +633,35 @@ async function handleApi(request, env, url) {
     const note = text(body.note, { field: 'La demande particulière', max: 500 });
     const capacity = await assertSlotOpen(env, 'reservation', date, time);
     const id = crypto.randomUUID();
-    const result = await env.DB.prepare(
-      `INSERT INTO reservations (id, user_id, date, time, guests, phone, note, status)
-       SELECT ?, ?, ?, ?, ?, ?, ?, 'CONFIRMED'
-       WHERE (SELECT COUNT(*) FROM reservations WHERE date = ? AND time = ? AND status <> 'CANCELLED') < ?`,
-    ).bind(id, user.id, date, time, guests, phone, note, date, time, capacity).run();
+    let result;
+    try {
+      result = await env.DB.prepare(
+        `INSERT INTO reservations (id, user_id, date, time, guests, phone, note, status, request_id)
+         SELECT ?, ?, ?, ?, ?, ?, ?, 'CONFIRMED', ?
+         WHERE (SELECT COUNT(*) FROM reservations WHERE date = ? AND time = ? AND status <> 'CANCELLED') < ?`,
+      ).bind(id, user.id, date, time, guests, phone, note, requestId, date, time, capacity).run();
+    } catch (error) {
+      const existing = requestId && await findSame();
+      if (existing) return json({ reservation: existing, duplicate: true, notification: { sent: false } });
+      throw error;
+    }
     if (!result.meta.changes) throw new HttpError(409, "Ce créneau vient d'être réservé. Choisissez-en un autre.");
     return json({ reservation: { id, date, time, guests, note, status: 'CONFIRMED' }, notification: { sent: false } }, 201);
+  }
+
+  // Suivi en direct : commandes en cours du client (du jour ou à venir, non clôturées).
+  if (method === 'GET' && path === '/api/me/active') {
+    requireUser(user);
+    if (user.role !== 'customer') return json({ orders: [] });
+    const { results } = await env.DB.prepare(
+      `SELECT id, date, time, note, status, status_at, subtotal_cents FROM orders
+       WHERE user_id = ? AND date >= ? AND status IN (${ACTIVE_ORDER_STATUSES.map(() => '?').join(',')})
+       ORDER BY date, time LIMIT 5`,
+    ).bind(user.id, parisNow().date, ...ACTIVE_ORDER_STATUSES).all();
+    const items = await orderItems(env, results.map((o) => o.id));
+    return json({
+      orders: results.map((o) => ({ id: o.id, date: o.date, time: o.time, note: o.note, status: o.status, statusAt: o.status_at, subtotalCents: o.subtotal_cents, items: items[o.id] || [] })),
+    });
   }
 
   if (method === 'GET' && path === '/api/me/history') {
@@ -596,12 +670,12 @@ async function handleApi(request, env, url) {
       'SELECT id, date, time, guests, note, status, cancel_reason AS cancelReason FROM reservations WHERE user_id = ? ORDER BY date DESC, time DESC LIMIT 50',
     ).bind(user.id).all();
     const { results: orders } = await env.DB.prepare(
-      'SELECT id, date, time, note, status, subtotal_cents FROM orders WHERE user_id = ? ORDER BY date DESC, time DESC LIMIT 50',
+      'SELECT id, date, time, note, status, status_at, subtotal_cents FROM orders WHERE user_id = ? ORDER BY date DESC, time DESC LIMIT 50',
     ).bind(user.id).all();
     const items = await orderItems(env, orders.map((o) => o.id));
     return json({
       reservations,
-      orders: orders.map((o) => ({ id: o.id, date: o.date, time: o.time, note: o.note, status: o.status, subtotalCents: o.subtotal_cents, items: items[o.id] || [] })),
+      orders: orders.map((o) => ({ id: o.id, date: o.date, time: o.time, note: o.note, status: o.status, statusAt: o.status_at, subtotalCents: o.subtotal_cents, items: items[o.id] || [] })),
     });
   }
 
@@ -646,7 +720,7 @@ async function handleApi(request, env, url) {
     const upcoming = record.date > now.date || (record.date === now.date && toMinutes(record.time) > now.minutes);
     if (kind === 'orders') {
       if (!upcoming || record.status !== 'TO_PREPARE') throw new HttpError(409, 'Cette commande est déjà en préparation : appelez le restaurant pour la modifier.');
-      await env.DB.prepare("UPDATE orders SET status = 'CANCELLED' WHERE id = ?").bind(id).run();
+      await env.DB.prepare("UPDATE orders SET status = 'CANCELLED', status_at = ? WHERE id = ?").bind(new Date().toISOString(), id).run();
     } else {
       if (!upcoming || !['PENDING', 'CONFIRMED'].includes(record.status)) throw new HttpError(409, 'Cette réservation ne peut plus être annulée en ligne : appelez le restaurant.');
       await env.DB.prepare("UPDATE reservations SET status = 'CANCELLED', cancel_reason = 'Annulée par le client' WHERE id = ?").bind(id).run();
@@ -675,7 +749,7 @@ async function handleApi(request, env, url) {
        WHERE r.date >= ? AND r.date < ? ORDER BY r.date, r.time`,
     ).bind(start, end).all();
     const { results: orders } = await env.DB.prepare(
-      `SELECT o.id, o.date, o.time, o.note, o.status, o.subtotal_cents, u.name, u.email, u.phone
+      `SELECT o.id, o.date, o.time, o.note, o.status, o.status_at, o.created_at, o.subtotal_cents, u.name, u.email, u.phone
        FROM orders o JOIN users u ON u.id = o.user_id
        WHERE o.date >= ? AND o.date < ? ORDER BY o.date, o.time`,
     ).bind(start, end).all();
@@ -686,7 +760,7 @@ async function handleApi(request, env, url) {
     return json({
       period, start, end,
       reservations,
-      orders: orders.map((o) => ({ id: o.id, date: o.date, time: o.time, note: o.note, status: o.status, subtotalCents: o.subtotal_cents, name: o.name, email: o.email, phone: o.phone, items: items[o.id] || [] })),
+      orders: orders.map((o) => ({ id: o.id, date: o.date, time: o.time, note: o.note, status: o.status, statusAt: o.status_at, createdAt: o.created_at, subtotalCents: o.subtotal_cents, name: o.name, email: o.email, phone: o.phone, items: items[o.id] || [] })),
       customers: customers.map((c) => ({ ...c, verified: !!c.verified })),
       settings: await getConfig(env, 'settings', DEFAULT_SETTINGS),
     });
@@ -700,6 +774,8 @@ async function handleApi(request, env, url) {
       slotIntervalMinutes: Number(body.slotIntervalMinutes),
       reservationCapacity: integer(body.reservationCapacity, { field: 'Le nombre de réservations par créneau', min: 1, max: 30 }),
       pickupCapacity: integer(body.pickupCapacity, { field: 'Le nombre de retraits par créneau', min: 1, max: 80 }),
+      pickupLeadMinutes: body.pickupLeadMinutes === undefined ? (await getConfig(env, 'settings', DEFAULT_SETTINGS)).pickupLeadMinutes
+        : integer(body.pickupLeadMinutes, { field: 'Le délai de préparation', min: 0, max: 240 }),
       lunchStartMinutes: minutes('lunchStartMinutes', 'Le début du midi'),
       lunchEndMinutes: minutes('lunchEndMinutes', 'La fin du midi'),
       dinnerStartMinutes: minutes('dinnerStartMinutes', 'Le début du soir'),
@@ -853,6 +929,17 @@ async function handleApi(request, env, url) {
     await env.DB.prepare('INSERT INTO products (id, slug, name, description, category, price_cents, available, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(id, slug, p.name, p.description, p.category, p.priceCents, p.available ? 1 : 0, max.m + 10).run();
     return json({ product: { id, slug, ...p, sortOrder: max.m + 10 } }, 201);
+  }
+
+  if (method === 'PATCH' && (m = path.match(/^\/api\/admin\/products\/([\w-]{1,64})\/soldout$/))) {
+    const body = await readJson(request);
+    if (typeof body.soldOut !== 'boolean') throw new HttpError(400, 'Valeur invalide.');
+    const product = await env.DB.prepare('SELECT id, name FROM products WHERE id = ?').bind(m[1]).first();
+    if (!product) throw new HttpError(404, 'Produit introuvable.');
+    const ids = await soldOutIds(env);
+    if (body.soldOut) ids.add(product.id); else ids.delete(product.id);
+    await setConfig(env, 'soldout', { date: parisNow().date, ids: [...ids] });
+    return json({ ok: true, soldOut: body.soldOut, soldOutIds: [...ids] });
   }
 
   if ((m = path.match(/^\/api\/admin\/products\/([\w-]{1,64})$/))) {
@@ -1064,7 +1151,7 @@ async function handleApi(request, env, url) {
       const reason = status === 'CANCELLED' ? text(body.reason, { field: 'Le motif', min: 3, max: 300 }) : null;
       await env.DB.prepare('UPDATE reservations SET status = ?, cancel_reason = ? WHERE id = ?').bind(status, reason, id).run();
     } else {
-      const statements = [env.DB.prepare('UPDATE orders SET status = ? WHERE id = ?').bind(status, id)];
+      const statements = [env.DB.prepare('UPDATE orders SET status = ?, status_at = ? WHERE id = ?').bind(status, new Date().toISOString(), id)];
       // Fidélité : 1 point par euro sur chaque commande retirée.
       if (status === 'COLLECTED') {
         statements.push(env.DB.prepare('UPDATE users SET loyalty_points = loyalty_points + ? WHERE id = ?').bind(Math.floor(record.subtotal_cents / 100), record.user_id));
@@ -1259,9 +1346,9 @@ async function orderItems(env, orderIds) {
   for (let i = 0; i < orderIds.length; i += 90) {
     const chunk = orderIds.slice(i, i + 90);
     const { results } = await env.DB.prepare(
-      `SELECT order_id, product_name, quantity FROM order_items WHERE order_id IN (${chunk.map(() => '?').join(',')}) ORDER BY id`,
+      `SELECT order_id, product_id, product_name, quantity FROM order_items WHERE order_id IN (${chunk.map(() => '?').join(',')}) ORDER BY id`,
     ).bind(...chunk).all();
-    for (const r of results) (out[r.order_id] ||= []).push({ productName: r.product_name, quantity: r.quantity });
+    for (const r of results) (out[r.order_id] ||= []).push({ productId: r.product_id, productName: r.product_name, quantity: r.quantity });
   }
   return out;
 }
