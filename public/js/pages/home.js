@@ -354,9 +354,11 @@ function slotChips(st) {
   const dinner = state.services.hours.dinnerStartMinutes;
   const groups = [['Midi', st.slots.filter((s) => toMinutes(s.time) < dinner)], ['Soir', st.slots.filter((s) => toMinutes(s.time) >= dinner)]].filter(([, list]) => list.length);
   const none = !st.slots.some((s) => s.available);
+  // « Plus que 2 » seulement pour un créneau déjà en partie pris (pas quand il n'accepte qu'une table).
+  const few = (s) => s.available && s.left <= 2 && s.left < (st.capacity ?? Infinity);
   return `${groups.map(([label, list]) => `<div class="slots"><span class="slots__label">${label}</span><div class="slots__row">${list.map((s) => {
-    const note = s.available ? (s.left <= 2 ? `<small class="slot__left">${s.left === 1 ? 'Dernière place' : `Plus que ${s.left}`}</small>` : '') : `<small>${esc(s.reason || 'complet')}</small>`;
-    return `<button type="button" class="slot${s.available && s.left <= 2 ? ' slot--few' : ''}" data-slot="${s.time}" aria-pressed="${st.time === s.time}" ${s.available ? '' : 'disabled'}>${s.time.replace(':', 'h')}${note}</button>`;
+    const note = s.available ? (few(s) ? `<small class="slot__left">${s.left === 1 ? 'Dernière place' : `Plus que ${s.left}`}</small>` : '') : `<small>${esc(s.reason || 'complet')}</small>`;
+    return `<button type="button" class="slot${few(s) ? ' slot--few' : ''}" data-slot="${s.time}" aria-pressed="${st.time === s.time}" ${s.available ? '' : 'disabled'}>${s.time.replace(':', 'h')}${note}</button>`;
   }).join('')}</div></div>`).join('')}
     ${none ? '<p class="hint">Plus aucun créneau libre ce jour-là. Essayez un autre jour.</p>' : ''}`;
 }
@@ -375,6 +377,7 @@ async function loadSlots(kind) {
     const result = await api(`/api/slots?kind=${kind}&date=${encodeURIComponent(date)}`);
     if (st.date !== date) return;
     st.slots = result.slots;
+    st.capacity = result.capacity;
   } catch (e) {
     st.slots = [];
     toast(e.message, 'error');
@@ -389,9 +392,10 @@ async function refreshSlotsQuietly(kind) {
   if (!box || !canBook() || !st.date || !Array.isArray(st.slots)) return;
   const date = st.date;
   try {
-    const { slots } = await api(`/api/slots?kind=${kind}&date=${encodeURIComponent(date)}`);
+    const { slots, capacity } = await api(`/api/slots?kind=${kind}&date=${encodeURIComponent(date)}`);
     if (st.date !== date || JSON.stringify(slots) === JSON.stringify(st.slots)) return;
     st.slots = slots;
+    st.capacity = capacity;
     if (st.time && !slots.find((s) => s.time === st.time)?.available) {
       toast(`Le créneau de ${st.time.replace(':', 'h')} vient d’être complété : choisissez-en un autre.`, 'error');
       st.time = '';

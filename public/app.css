@@ -202,7 +202,7 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 .boot img { animation: breathe 1.6s ease-in-out infinite; border-radius: 50%; }
 .boot p { color: var(--muted); }
 .noscript { padding: 20px; text-align: center; }
-.toast { position: fixed; z-index: 150; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(560px, calc(100vw - 32px)); padding: 14px 18px; border: 2px solid var(--ink); border-radius: 16px; background: var(--ink); color: var(--surface); font-weight: 500; box-shadow: 5px 5px 0 var(--gold); transform: translate(-50%, 160%); opacity: 0; transition: transform .4s var(--spring), opacity .3s; }
+.toast { position: fixed; z-index: 150; pointer-events: none; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(560px, calc(100vw - 32px)); padding: 14px 18px; border: 2px solid var(--ink); border-radius: 16px; background: var(--ink); color: var(--surface); font-weight: 500; box-shadow: 5px 5px 0 var(--gold); transform: translate(-50%, 160%); opacity: 0; transition: transform .4s var(--spring), opacity .3s; }
 .toast.is-visible { transform: translate(-50%, 0); opacity: 1; }
 .toast--ok .icon { color: var(--gold); }
 .toast--error { background: var(--danger); border-color: var(--danger); box-shadow: 5px 5px 0 var(--ink); }

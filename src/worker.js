@@ -550,8 +550,8 @@ async function handleApi(request, env, url) {
     requireVerifiedCustomer(user);
     const kind = url.searchParams.get('kind');
     if (kind !== 'pickup' && kind !== 'reservation') throw new HttpError(400, 'Type de créneau inconnu.');
-    const { slots } = await computeSlots(env, kind, url.searchParams.get('date'));
-    return json({ slots });
+    const { slots, capacity } = await computeSlots(env, kind, url.searchParams.get('date'));
+    return json({ slots, capacity });
   }
 
   if (method === 'POST' && path === '/api/orders') {
