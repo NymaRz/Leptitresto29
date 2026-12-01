@@ -1031,8 +1031,13 @@ async function handleApi(request, env, url) {
 
   if (method === 'PATCH' && path === '/api/admin/content') {
     const body = await readJson(request);
+    const current = await getConfig(env, 'content', {});
     const content = {};
-    for (const [key, max] of Object.entries(CONTENT_FIELDS)) content[key] = text(body[key], { field: 'Chaque champ', min: 1, max });
+    for (const [key, max] of Object.entries(CONTENT_FIELDS)) {
+      // Ancien texte libre des horaires : n'est plus affiché ni demandé (les horaires viennent des réglages).
+      if (key === 'openingHours' && body[key] === undefined) { content[key] = current[key] || ''; continue; }
+      content[key] = text(body[key], { field: 'Chaque champ', min: 1, max });
+    }
     await setConfig(env, 'content', content);
     return json({ content });
   }
@@ -1261,7 +1266,7 @@ async function chiftFetch(env, cfg, path, params = {}) {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ clientId: cfg.clientId, clientSecret, accountId: cfg.accountId }),
       });
-      if (!res.ok) throw new HttpError(502, [400, 401, 403].includes(res.status) ? 'Chift refuse les codes : vérifiez Account ID, Client ID et Client Secret (le secret ne s’affiche qu’une fois chez Chift ; au besoin, créez une nouvelle clé).' : `Chift ne répond pas correctement (code ${res.status}). Réessayez plus tard.`);
+      if (!res.ok) throw new HttpError(502, [400, 401, 403, 404, 422].includes(res.status) ? 'Chift refuse les codes : vérifiez Account ID, Client ID et Client Secret (le secret ne s’affiche qu’une fois chez Chift ; au besoin, créez une nouvelle clé).' : `Chift ne répond pas correctement (code ${res.status}). Réessayez plus tard.`);
       const token = await res.json();
       chiftTokenCache = { key: cacheKey, token: token.access_token, expiresOn: token.expires_on || now + (token.expires_in || 1800) };
     }

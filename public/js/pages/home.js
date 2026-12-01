@@ -93,14 +93,6 @@ export function openStatus() {
   return { open: false, text: 'Fermé pour le moment' };
 }
 
-function todayHours() {
-  const h = state.services.hours;
-  const now = parisNow();
-  if (isClosedOn(now.date)) return 'Fermeture exceptionnelle';
-  if (!h.openWeekdays.includes(now.weekday)) return 'Fermé aujourd’hui';
-  return servicesOf(h).map(([a, b]) => `${hourLabel(a)}–${hourLabel(b)}`).join(' · ');
-}
-
 export function liveChip(extra = '') {
   const s = openStatus();
   return `<p class="live${s.open ? ' is-open' : ''}${s.soon ? ' is-soon' : ''} ${extra}" data-live><span class="live__dot" aria-hidden="true"></span><span>${esc(s.text)}</span></p>`;
@@ -232,19 +224,11 @@ function hero() {
             : `<a class="btn btn--gold btn--lg" href="#carte">${icon('book')}Découvrir la carte</a>`}
           ${s.reservations.enabled ? `<a class="btn btn--outline-light btn--lg" href="#reserver">${icon('calendar')}Réserver une table</a>` : ''}
         </div>
-        <div class="hero__meta" data-reveal>${liveChip('live--dark')}<span class="hero__note">${icon('bolt', 16)}Retrait sur créneau · suivi en direct</span></div>
       </div>
       <div class="hero__visual" data-reveal>
         <div class="hero__frame" data-tilt>${carouselHtml()}${sticker()}</div>
         ${weeklyStub()}
       </div>
-    </div>
-    <div class="wrap">
-      <ul class="quick" role="list">
-        <li class="quick__item" data-reveal><span class="quick__icon">${icon('clock')}</span><div><small>Aujourd’hui</small><strong data-today>${esc(todayHours())}</strong></div></li>
-        <li class="quick__item" data-reveal><span class="quick__icon">${icon('pin')}</span><div><small>Adresse</small><strong>${esc(c.address)}</strong></div><a class="quick__action" href="${esc(mapsHref())}" target="_blank" rel="noopener">Itinéraire ${icon('external', 14)}</a></li>
-        <li class="quick__item" data-reveal><span class="quick__icon">${icon('phone')}</span><div><small>Réserver ou commander</small><strong>${esc(c.phone)}</strong></div><a class="quick__action" href="${telHref()}">Appeler</a></li>
-      </ul>
     </div>
   </section>`;
 }
@@ -727,7 +711,7 @@ function numbers() {
   const products = state.products.filter((p) => p.slug !== 'le-gourmand').length;
   const year = new Date().getFullYear();
   return `<ul class="numbers" role="list">
-    <li data-reveal><strong data-count="2015">2015</strong><span>Ouvert depuis ${year - 2015} ans à ${esc(state.content.town)}</span></li>
+    <li data-reveal><strong data-count="2015">2015</strong><span>Ouvert depuis ${year - 2015} ans</span></li>
     <li data-reveal><strong><b data-count="100">100</b>%</strong><span>Burgers et frites faits maison</span></li>
     <li data-reveal><strong data-count="${products}">${products}</strong><span>Produits à la carte</span></li>
     <li data-reveal><strong data-count="${state.exhibits.length}">${state.exhibits.length}</strong><span>Burgers de la semaine exposés</span></li>
@@ -738,7 +722,7 @@ function resto() {
   const c = state.content;
   return `<section class="section section--cream" id="resto">
     <div class="wrap">
-      ${sectionHead('Le resto · depuis 2015', 'Une maison de burgers,', `au cœur de ${c.town}.`, '', 'section__head--split')}
+      ${sectionHead('Le resto', 'Une maison de burgers,', `au cœur de ${c.town}.`, '', 'section__head--split')}
       ${numbers()}
       <div class="bento">
         <figure class="bento__photo" data-photo-slot="site:restoMain" data-photo-label="Remplacer la photo" data-reveal>
@@ -752,7 +736,6 @@ function resto() {
         <div class="bento__card bento__hours" data-reveal>
           <div class="bento__title">${icon('clock', 18)}<h3>Horaires</h3></div>
           ${weekHours()}
-          ${liveChip()}
         </div>
         <div class="bento__card bento__visit" data-reveal>
           <figure class="bento__inset" data-photo-slot="site:restoInset" data-photo-label="Remplacer"><img src="${esc(safeImage(state.photos.restoInset) || '/photos/burger-oignons.webp')}" alt="Un burger maison du P’tit Resto 29" loading="lazy" decoding="async"></figure>
@@ -816,8 +799,6 @@ export function mount(root) {
       el.classList.toggle('is-soon', Boolean(s.soon));
       el.lastElementChild.textContent = s.text;
     });
-    const today = $('[data-today]', root);
-    if (today) today.textContent = todayHours();
   }, 60000);
   // Créneaux revérifiés toutes les 45 secondes tant que la page est visible.
   slotTimer = setInterval(() => {

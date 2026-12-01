@@ -797,7 +797,7 @@ function carte() {
 function contenu() {
   const c = state.content;
   const f = (name, label, max, help = '') => `<label class="field"><span>${esc(label)}${help ? ` <small>${esc(help)}</small>` : ''}</span><input name="${name}" required maxlength="${max}" value="${esc(c[name] || '')}"></label>`;
-  return `${head('Le site', 'Textes du site.', 'Ils s’affichent immédiatement sur la page d’accueil et en pied de page.')}
+  return `${head('Le site', 'Textes du site.', 'Ils s’affichent immédiatement sur le site.')}
     <form class="card" id="content-form">
       <header class="card__head"><h2>À la une</h2></header>
       <div class="form-grid">
@@ -811,8 +811,8 @@ function contenu() {
         ${f('town', 'Ville', 80)}
         ${f('address', 'Adresse', 160)}
         ${f('phone', 'Téléphone', 30)}
-        <label class="field form-grid__wide"><span>Horaires (texte libre)</span><input name="openingHours" required maxlength="160" value="${esc(c.openingHours || '')}"></label>
       </div>
+      <p class="tiny">Les horaires affichés sur le site viennent de <a href="/admin/creneaux">Horaires &amp; services</a> : rien à recopier ici.</p>
       <button class="btn btn--ink">Mettre à jour le site</button>
     </form>`;
 }

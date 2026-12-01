@@ -36,10 +36,12 @@ function header() {
   const [href, label] = accountLink();
   const count = storedBasketCount();
   const tel = (c.phone || '').replace(/[^\d+]/g, '');
+  const maps = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(`${c.restaurantName} ${c.address}`);
+  // Les infos pratiques ne sont qu'ici en haut (toutes les pages) et dans « Nous trouver » en bas de l'accueil.
   return `<a class="skip" href="#contenu">Aller au contenu</a>
   <div class="infobar"><div class="wrap infobar__in">
     ${home.liveChip('live--bar')}
-    <span class="infobar__msg">${s.clickCollect.enabled ? 'Click & collect · retrait sur créneau · réservation en ligne' : 'Burgers maison · sur place'}</span>
+    <a class="infobar__addr" href="${esc(maps)}" target="_blank" rel="noopener" title="Itinéraire" aria-label="Itinéraire : ${esc(c.address)}">${icon('pin', 14)}<span class="infobar__long">${esc(c.address)}</span><span class="infobar__short">Itinéraire</span></a>
     <a class="infobar__tel" href="tel:${esc(tel)}">${icon('phone', 14)}${esc(c.phone)}</a>
   </div></div>
   <header class="topbar"><div class="wrap topbar__in">
@@ -75,26 +77,17 @@ function tabbar(path) {
 function footer() {
   const c = state.content;
   const s = state.services;
-  const tel = (c.phone || '').replace(/[^\d+]/g, '');
+  // Court : une phrase, les actions, le nom en grand, puis les liens. Adresse, téléphone et horaires
+  // sont déjà dans le bandeau du haut et dans « Nous trouver ».
   return `<footer class="footer">
     <div class="footer__band">
       <div class="wrap footer__call">
         <p class="footer__claim">Une faim de burger&nbsp;? <em>On s’en occupe.</em></p>
-        <div class="footer__ctas">${s.clickCollect.enabled ? `<a class="btn btn--ink btn--lg" href="/#commander">${icon('bag')}Commander</a>` : ''}<a class="btn btn--outline-ink btn--lg" href="tel:${esc(tel)}">${icon('phone')}${esc(c.phone)}</a></div>
+        <div class="footer__ctas">${s.clickCollect.enabled ? `<a class="btn btn--ink btn--lg" href="/#commander">${icon('bag')}Commander</a>` : s.reservations.enabled ? `<a class="btn btn--ink btn--lg" href="/#reserver">${icon('calendar')}Réserver une table</a>` : ''}</div>
       </div>
       <p class="footer__sign" aria-hidden="true">${esc(c.restaurantName)}</p>
     </div>
-    <div class="wrap footer__body">
-      <div class="footer__top">
-        <div class="footer__brand"><img src="/brand/logo-rond.webp" alt="" width="56" height="56" loading="lazy"><p><strong>${esc(c.restaurantName)}</strong><span>Burgers maison depuis 2015</span></p></div>
-        <dl class="footer__info">
-          <div><dt>Adresse</dt><dd>${esc(c.address)}</dd></div>
-          <div><dt>Horaires</dt><dd>${esc(c.openingHours)}</dd></div>
-          <div><dt>Réserver ou commander</dt><dd><a class="footer__phone" href="tel:${esc(tel)}">${esc(c.phone)}</a></dd></div>
-        </dl>
-      </div>
-      <div class="footer__legal"><span>© ${new Date().getFullYear()} ${esc(c.restaurantName)} · Fait maison à ${esc(c.town)}</span><nav aria-label="Liens utiles"><a href="/exposition">L’exposition</a><a href="/mentions-legales">Mentions légales et confidentialité</a></nav></div>
-    </div>
+    <div class="wrap footer__legal"><span>© ${new Date().getFullYear()} ${esc(c.restaurantName)}</span><nav aria-label="Liens utiles"><a href="/exposition">L’exposition</a><a href="/mentions-legales">Mentions légales et confidentialité</a></nav></div>
   </footer>`;
 }
 
