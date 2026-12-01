@@ -31,7 +31,7 @@ const isToday = (o) => o.date === parisNow().date;
 function orderItem(o) {
   const live = ACTIVE.includes(o.status) && o.date >= parisNow().date;
   return `<li class="${live ? 'is-next' : ''}">
-    <div><strong>Retrait ${esc(slotLabel(o.date, o.time))}</strong><span>${money(o.subtotalCents)} · à régler sur place</span>
+    <div><strong>Retrait ${esc(slotLabel(o.date, o.time))}</strong><span>Total ${money(o.subtotalCents)}</span>
       ${live && isToday(o) ? orderSteps(o.status) : ''}
       <p>${o.items.map((i) => `${i.quantity} × ${esc(i.productName)}`).join(' · ')}</p>${o.note ? `<p><em>« ${esc(o.note)} »</em></p>` : ''}</div>
     <div class="history__side">${statusBadge(o.status)}

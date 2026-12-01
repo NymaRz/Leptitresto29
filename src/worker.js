@@ -38,6 +38,11 @@ const DEFAULT_CAISSE = { enabled: false, reservationThreshold: 4, coversThreshol
 const BLOCK_KINDS = ['all', 'reservation', 'pickup'];
 const MAX_GUESTS = 18;
 const ACTIVE_ORDER_STATUSES = ['TO_PREPARE', 'PREPARING', 'READY'];
+// Anti-abus : un compte ne peut pas accaparer les créneaux, une connexion ne peut pas créer des comptes en masse.
+const MAX_ACTIVE_ORDERS = 3;
+const MAX_ACTIVE_RESERVATIONS = 3;
+const REGISTER_LIMIT_PER_HOUR = 5;
+const MIN_FORM_MS = 2500;
 const REQUEST_ID = /^[\w-]{8,64}$/;
 const IMAGE_TYPES = {
   'image/png': { ext: 'png', magic: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
@@ -260,6 +265,22 @@ async function recordLoginFailure(env, keys) {
        window_start = CASE WHEN ?2 - window_start >= ?3 THEN ?2 ELSE window_start END`,
   ).bind(key, now, LOGIN_WINDOW_SECONDS)));
 }
+
+// Limite générique par clé et par fenêtre de temps (inscriptions par connexion, envois de commandes par compte).
+async function rateLimit(env, key, max, windowSeconds, message) {
+  const now = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare('SELECT count, window_start FROM login_attempts WHERE key = ?').bind(key).first();
+  if (row && now - row.window_start < windowSeconds && row.count >= max) throw new HttpError(429, message);
+  await env.DB.prepare(
+    `INSERT INTO login_attempts (key, count, window_start) VALUES (?1, 1, ?2)
+     ON CONFLICT(key) DO UPDATE SET
+       count = CASE WHEN ?2 - window_start >= ?3 THEN 1 ELSE count + 1 END,
+       window_start = CASE WHEN ?2 - window_start >= ?3 THEN ?2 ELSE window_start END`,
+  ).bind(key, now, windowSeconds).run();
+}
+
+const clientIp = (request) => request.headers.get('cf-connecting-ip') || 'local';
+const hasLink = (value) => /https?:|www\.|<|>/i.test(value);
 
 // ---------- Photos envoyées depuis l'administration ----------
 
@@ -509,7 +530,14 @@ async function handleApi(request, env, url) {
   // --- Authentification ---
   if (method === 'POST' && path === '/api/auth/register') {
     const body = await readJson(request);
+    // Anti-spam : champ piège invisible, formulaire rempli trop vite, trop d'inscriptions depuis la même connexion.
+    if (body.website) throw new HttpError(400, 'Inscription refusée.');
+    const elapsed = Number(body.elapsed);
+    if (!Number.isFinite(elapsed) || elapsed < MIN_FORM_MS) throw new HttpError(400, 'Formulaire envoyé trop vite : vérifiez vos informations puis réessayez.');
+    await rateLimit(env, 'register:' + clientIp(request), Number(env.REGISTER_LIMIT_PER_HOUR) || REGISTER_LIMIT_PER_HOUR, 3600,
+      'Trop d’inscriptions depuis cette connexion. Réessayez dans une heure ou appelez le restaurant.');
     const name = text(body.name, { field: 'Le nom', min: 2, max: 80 });
+    if (hasLink(name)) throw new HttpError(400, 'Le nom ne doit pas contenir de lien.');
     const phone = phoneNumber(body.phone);
     const email = emailAddress(body.email);
     const password = typeof body.password === 'string' ? body.password : '';
@@ -528,7 +556,7 @@ async function handleApi(request, env, url) {
     const body = await readJson(request);
     const email = String(body.email || '').trim().toLowerCase().slice(0, 254);
     const password = typeof body.password === 'string' ? body.password.slice(0, 256) : '';
-    const keys = ['email:' + email, 'ip:' + (request.headers.get('cf-connecting-ip') || 'local')];
+    const keys = ['email:' + email, 'ip:' + clientIp(request)];
     await checkLoginLimit(env, keys);
     const found = email ? await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first() : null;
     if (!found || !(await verifyPassword(password, found.password_hash))) {
@@ -558,6 +586,7 @@ async function handleApi(request, env, url) {
     requireVerifiedCustomer(user);
     const services = await getConfig(env, 'settings', DEFAULT_SETTINGS);
     if (!services.clickCollectEnabled) throw new HttpError(409, services.clickCollectMessage || 'Le click & collect est fermé pour le moment.');
+    await rateLimit(env, 'orders:' + user.id, 20, 3600, 'Trop d’essais de commande en peu de temps. Réessayez plus tard ou appelez le restaurant.');
     const body = await readJson(request);
     const requestId = requestIdOf(body);
     // Anti-doublon : un même envoi (double clic, réseau qui reprend) renvoie la commande déjà créée.
@@ -585,6 +614,10 @@ async function handleApi(request, env, url) {
       const gone = products.filter((p) => soldOut.has(p.id));
       if (gone.length) throw new HttpError(409, `${gone.map((p) => p.name).join(', ')} : épuisé aujourd'hui. Retirez-le du panier ou choisissez un autre jour.`);
     }
+    const active = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM orders WHERE user_id = ? AND date >= ? AND status IN (${ACTIVE_ORDER_STATUSES.map(() => '?').join(',')})`,
+    ).bind(user.id, parisNow().date, ...ACTIVE_ORDER_STATUSES).first();
+    if (active.n >= MAX_ACTIVE_ORDERS) throw new HttpError(409, `Vous avez déjà ${MAX_ACTIVE_ORDERS} commandes en cours : appelez le restaurant pour en ajouter une.`);
     products.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id)); // ordre du panier
     const subtotal = products.reduce((sum, p) => sum + p.price_cents * quantities.get(p.id), 0);
     const capacity = await assertSlotOpen(env, 'pickup', date, time);
@@ -619,6 +652,7 @@ async function handleApi(request, env, url) {
     requireVerifiedCustomer(user);
     const services = await getConfig(env, 'settings', DEFAULT_SETTINGS);
     if (!services.reservationsEnabled) throw new HttpError(409, services.reservationsMessage || 'Les réservations en ligne sont fermées pour le moment.');
+    await rateLimit(env, 'bookings:' + user.id, 20, 3600, 'Trop d’essais de réservation en peu de temps. Réessayez plus tard ou appelez le restaurant.');
     const body = await readJson(request);
     const requestId = requestIdOf(body);
     const findSame = () => env.DB.prepare('SELECT id, date, time, guests, note, status FROM reservations WHERE user_id = ? AND request_id = ?').bind(user.id, requestId).first();
@@ -631,6 +665,10 @@ async function handleApi(request, env, url) {
     const phone = phoneNumber(body.phone);
     const guests = integer(body.guests, { field: 'Le nombre de personnes', min: 1, max: MAX_GUESTS });
     const note = text(body.note, { field: 'La demande particulière', max: 500 });
+    const upcoming = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM reservations WHERE user_id = ? AND date >= ? AND status IN ('PENDING', 'CONFIRMED')",
+    ).bind(user.id, parisNow().date).first();
+    if (upcoming.n >= MAX_ACTIVE_RESERVATIONS) throw new HttpError(409, `Vous avez déjà ${MAX_ACTIVE_RESERVATIONS} réservations à venir : appelez le restaurant pour en ajouter une.`);
     const capacity = await assertSlotOpen(env, 'reservation', date, time);
     const id = crypto.randomUUID();
     let result;
@@ -683,6 +721,7 @@ async function handleApi(request, env, url) {
     requireUser(user);
     const body = await readJson(request);
     const name = text(body.name, { field: 'Le nom', min: 2, max: 80 });
+    if (hasLink(name)) throw new HttpError(400, 'Le nom ne doit pas contenir de lien.');
     const phone = user.role === 'customer' || body.phone ? phoneNumber(body.phone) : '';
     await env.DB.prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?').bind(name, phone, user.id).run();
     return json({ user: publicUser({ ...user, name, phone }) });

@@ -41,7 +41,7 @@ export const toMinutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.s
 export const STATUS = {
   PENDING: ['À confirmer', 'wait'], CONFIRMED: ['Confirmée', 'ok'], COMPLETED: ['Terminée', 'done'],
   TO_PREPARE: ['À préparer', 'wait'], PREPARING: ['En préparation', 'wait'], READY: ['Prête au retrait', 'ok'],
-  COLLECTED: ['Retirée · payée', 'done'], CANCELLED: ['Annulée', 'off'],
+  COLLECTED: ['Retirée', 'done'], CANCELLED: ['Annulée', 'off'],
 };
 export const statusBadge = (status) => {
   const [label, tone] = STATUS[status] || [status, 'wait'];

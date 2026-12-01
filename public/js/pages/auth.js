@@ -16,7 +16,6 @@ export function render() {
         <ul class="checklist">
           <li>${icon('phone')}Téléphone obligatoire pour les comptes clients</li>
           <li>${icon('check')}Réservations et retraits réservés aux comptes validés</li>
-          <li>${icon('lock')}Aucun paiement en ligne</li>
         </ul>
       </section>
       <section class="card auth__card">
@@ -35,6 +34,7 @@ export function render() {
           <label class="field"><span>Numéro de téléphone</span><input required name="phone" type="tel" minlength="8" maxlength="24" autocomplete="tel" inputmode="tel"></label>
           <label class="field"><span>Adresse e-mail</span><input required name="email" type="email" autocomplete="email"></label>
           <label class="field"><span>Mot de passe <small>(10 caractères minimum)</small></span><input required name="password" type="password" minlength="10" maxlength="128" autocomplete="new-password"></label>
+          <div class="hp" aria-hidden="true"><label>Site web <input name="website" tabindex="-1" autocomplete="off"></label></div>
           <button class="btn btn--ink btn--block">Créer mon compte</button>
           <p class="tiny">Votre compte sera validé par le restaurant avant de réserver ou commander. En créant un compte, vous acceptez notre <a href="/mentions-legales">politique de confidentialité</a>.</p>
         </form>
@@ -44,6 +44,8 @@ export function render() {
 }
 
 export function mount(root, { navigate }) {
+  // Anti-spam : temps passé sur le formulaire (un robot l'envoie instantanément).
+  const shownAt = Date.now();
   $$('[data-auth-tab]', root).forEach((button) => button.addEventListener('click', () => {
     tab = button.dataset.authTab;
     $$('[data-auth-tab]', root).forEach((b) => b.setAttribute('aria-selected', String(b === button)));
@@ -67,7 +69,7 @@ export function mount(root, { navigate }) {
     const form = event.currentTarget;
     await busy(form.querySelector('button'), async () => {
       try {
-        const result = await api('/api/auth/register', { method: 'POST', body: Object.fromEntries(new FormData(form)) });
+        const result = await api('/api/auth/register', { method: 'POST', body: { ...Object.fromEntries(new FormData(form)), elapsed: Date.now() - shownAt } });
         state.user = result.user;
         toast('Compte créé. Le restaurant va le valider : vous pourrez alors réserver et commander.');
         navigate('/compte');

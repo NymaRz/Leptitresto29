@@ -967,3 +967,5 @@ details.doc[open] > summary h2::after { content: " −"; }
 .account__hero h1 { font-size: clamp(38px, 5vw, 66px); }
 .account__hero h1 { line-height: 1.1; }
 .admin-head h1, .legal h1 { line-height: 1.06; }
+/* Champ piège anti-spam : invisible pour les visiteurs, rempli seulement par les robots. */
+.hp { position: absolute !important; left: -10000px; width: 1px; height: 1px; overflow: hidden; }

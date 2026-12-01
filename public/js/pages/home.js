@@ -232,7 +232,7 @@ function hero() {
             : `<a class="btn btn--gold btn--lg" href="#carte">${icon('book')}Découvrir la carte</a>`}
           ${s.reservations.enabled ? `<a class="btn btn--outline-light btn--lg" href="#reserver">${icon('calendar')}Réserver une table</a>` : ''}
         </div>
-        <div class="hero__meta" data-reveal>${liveChip('live--dark')}<span class="hero__note">${icon('bolt', 16)}Paiement au retrait · créneau garanti</span></div>
+        <div class="hero__meta" data-reveal>${liveChip('live--dark')}<span class="hero__note">${icon('bolt', 16)}Retrait sur créneau · suivi en direct</span></div>
       </div>
       <div class="hero__visual" data-reveal>
         <div class="hero__frame" data-tilt>${carouselHtml()}${sticker()}</div>
@@ -253,7 +253,7 @@ const MARQUEE = ['Burgers maison', 'Pain bio', 'Frites maison', 'Producteurs loc
 function bands() {
   const run = (words) => words.map((w) => `<span>${esc(w)}</span><i aria-hidden="true">✦</i>`).join('');
   const a = run(MARQUEE);
-  const b = run(['Click & collect', 'Retrait sur créneau', 'Paiement sur place', 'Réservation en ligne', 'Fait maison', state.content.town || 'Fouesnant']);
+  const b = run(['Click & collect', 'Retrait sur créneau', 'Suivi en direct', 'Réservation en ligne', 'Fait maison', state.content.town || 'Fouesnant']);
   return `<div class="bands" aria-hidden="true">
     <div class="band band--ink"><div class="band__track band__track--reverse">${b}${b}${b}</div></div>
     <div class="band band--gold"><div class="band__track">${a}${a}${a}</div></div>
@@ -436,7 +436,7 @@ function basketSummary() {
   const blocked = lines.filter((l) => l.blocked);
   return `<ul class="ticket__lines">${lines.map((l) => `<li class="${l.blocked ? 'is-blocked' : ''}"><span class="qty">${l.qty}×</span><span class="name">${esc(l.name)}${l.blocked ? ' <small>épuisé aujourd’hui</small>' : ''}</span><span class="amount">${money(l.total)}</span></li>`).join('')}</ul>
     ${blocked.length ? `<p class="ticket__warn">${icon('flame', 16)}Épuisé aujourd’hui : retirez-le ou choisissez un autre jour de retrait.</p>` : ''}
-    <div class="ticket__total"><span>Total à régler au retrait</span><strong>${money(total)}</strong></div>`;
+    <div class="ticket__total"><span>Total</span><strong>${money(total)}</strong></div>`;
 }
 
 function picks(group) {
@@ -484,7 +484,6 @@ function basketInner() {
       <fieldset class="field"><legend>Créneau de retrait</legend><div class="slot-box" id="order-slots">${slotChips(order)}</div></fieldset>
       <label class="field"><span>Une précision ?</span><textarea name="note" maxlength="300" rows="2" placeholder="Ex. sans oignons"></textarea></label>
       <button class="btn btn--ink btn--block btn--lg" type="submit">Commander et retirer</button>
-      <p class="tiny">Paiement au restaurant, au moment du retrait.</p>
     </form>`;
 }
 
@@ -495,7 +494,7 @@ function confirmation({ title, lines, total, when, note, link, linkLabel, again,
     <p class="confirm__when">${esc(when)}</p>
     ${steps ? orderSteps('TO_PREPARE') : ''}
     ${lines ? `<ul class="ticket__lines">${lines.map((l) => `<li><span class="qty">${l.quantity}×</span><span class="name">${esc(l.productName)}</span></li>`).join('')}</ul>` : ''}
-    ${total ? `<div class="ticket__total"><span>À régler au retrait</span><strong>${money(total)}</strong></div>` : ''}
+    ${total ? `<div class="ticket__total"><span>Total</span><strong>${money(total)}</strong></div>` : ''}
     <p class="tiny">${esc(note)}</p>
     <div class="confirm__actions">
       <button type="button" class="btn btn--gold btn--block" data-calendar>${icon('calendar', 18)}Ajouter à mon agenda</button>
@@ -513,7 +512,7 @@ function commander() {
   const group = groups.find((g) => g.id === order.group);
   return `<section class="section section--tint" id="commander">
     <div class="wrap">
-      ${sectionHead('Click & collect', 'Composez,', 'on s’occupe du reste.', 'Aucun paiement en ligne : choisissez vos produits et votre créneau, la commande part en cuisine. Vous suivez son avancement en direct.', 'section__head--split')}
+      ${sectionHead('Click & collect', 'Composez,', 'on s’occupe du reste.', 'Choisissez vos produits et votre créneau : la commande part en cuisine et vous suivez son avancement en direct.', 'section__head--split')}
       ${gate('order')}
       <div class="order">
         <div class="order__catalog" data-reveal>
@@ -607,10 +606,10 @@ async function submitOrder(form) {
       updateBasketBar();
       $('#basket').innerHTML = confirmation({
         title: 'Commande envoyée !', when: `Retrait ${slotLabel(o.date, o.time)}`, lines: o.items, total: o.subtotalCents, steps: true,
-        note: 'Suivez-la en direct en haut de la page. Paiement sur place, au retrait.',
+        note: 'Suivez sa préparation en direct, en haut de la page.',
         link: '/compte', linkLabel: 'Mes commandes', again: 'order', againLabel: 'Nouvelle commande',
       });
-      $('#basket').dataset.calendar = JSON.stringify({ title: `Retrait commande · ${state.content.restaurantName}`, date: o.date, time: o.time, minutes: 15, description: o.items.map((i) => `${i.quantity} × ${i.productName}`).join(', ') + ` — à régler au retrait (${money(o.subtotalCents)}).` });
+      $('#basket').dataset.calendar = JSON.stringify({ title: `Retrait commande · ${state.content.restaurantName}`, date: o.date, time: o.time, minutes: 15, description: o.items.map((i) => `${i.quantity} × ${i.productName}`).join(', ') + ` — total ${money(o.subtotalCents)}.` });
       $('#basket').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
       navigator.vibrate?.([20, 60, 20]);
       refreshTracker();

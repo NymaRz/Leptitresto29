@@ -39,7 +39,7 @@ function header() {
   return `<a class="skip" href="#contenu">Aller au contenu</a>
   <div class="infobar"><div class="wrap infobar__in">
     ${home.liveChip('live--bar')}
-    <span class="infobar__msg">${s.clickCollect.enabled ? 'Click & collect · retrait sur créneau · paiement sur place' : 'Burgers maison · sur place'}</span>
+    <span class="infobar__msg">${s.clickCollect.enabled ? 'Click & collect · retrait sur créneau · réservation en ligne' : 'Burgers maison · sur place'}</span>
     <a class="infobar__tel" href="tel:${esc(tel)}">${icon('phone', 14)}${esc(c.phone)}</a>
   </div></div>
   <header class="topbar"><div class="wrap topbar__in">

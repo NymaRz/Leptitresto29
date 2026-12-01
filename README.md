@@ -17,6 +17,13 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
   - réservation sur fond or, aperçu de l'exposition en bandeau défilant, bloc « Le resto » avec chiffres animés et horaires du jour mis en avant ;
   - barre de raccourcis en bas d'écran sur mobile ; barre de progression de lecture sous l'en-tête.
 - **Suivi de commande en direct** : dès qu'un client a une commande en cours, une barre sous l'en-tête affiche son avancement (**reçue → en cuisine → prête → retirée**). Elle se met à jour toute seule le jour du retrait (toutes les 20 secondes, et au retour sur la page) ; quand la commande est prête, le client est prévenu (message, vibration, notification s'il l'a acceptée).
+- **Aucun paiement sur le site** : tout se règle au restaurant. Le site n'affiche que les montants (« Total »), sans aucune mention ni fonction de paiement.
+- **Anti-spam et anti-abus** :
+  - **validation des comptes** par le restaurant (activée) : un compte non validé ne peut ni commander ni réserver ;
+  - inscription protégée : champ piège invisible (rempli seulement par les robots), formulaire envoyé en moins de 2,5 s refusé, **5 inscriptions par heure au plus depuis une même connexion**, pas de lien dans le nom ;
+  - **3 commandes en cours et 3 réservations à venir au plus par compte** (au-delà : appeler le restaurant), 20 essais de commande ou de réservation par heure et par compte ;
+  - connexion : 10 essais par e-mail et 30 par connexion sur 15 minutes ;
+  - un client abusif se bloque en un clic (« Retirer la validation ») ou se supprime depuis l'administration.
 - **Fiabilité** :
   - **aucune commande en double** : chaque envoi porte un identifiant ; un double clic ou un réseau qui coupe au mauvais moment renvoie la commande déjà créée (même chose pour les réservations) ;
   - **délai de préparation** réglable (15 minutes par défaut) : on ne peut pas commander un retrait dans les minutes qui viennent ;
@@ -34,7 +41,7 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
   - Mot de passe oublié : le restaurant génère un mot de passe provisoire depuis l'admin et le communique par téléphone.
 - **Back-office** (`/admin`) :
   - tableau de bord jour / semaine / mois avec suivi des statuts, mis à jour automatiquement toutes les 30 secondes (nouvelles commandes, réservations et inscriptions signalées) ;
-  - **Cuisine en direct** : les commandes du jour en trois colonnes (à préparer, en préparation, prêtes), mises à jour toutes les 15 secondes ; un bouton fait avancer chaque commande (le client le voit aussitôt), commandes en retard signalées en rouge, **ticket imprimable** (format caisse 72 mm), **signal sonore** et notification à chaque nouvelle commande, total encaissé du jour ;
+  - **Cuisine en direct** : les commandes du jour en trois colonnes (à préparer, en préparation, prêtes), mises à jour toutes les 15 secondes ; un bouton fait avancer chaque commande (le client le voit aussitôt), commandes en retard signalées en rouge, **ticket imprimable** (format caisse 72 mm), **signal sonore** et notification à chaque nouvelle commande, total du jour ;
   - **épuisés aujourd'hui** : un geste depuis la Cuisine ou la Carte, remise à zéro automatique le lendemain ;
   - clients : validation, mot de passe provisoire, suppression ;
   - services et créneaux : **interrupteurs click & collect et réservations en ligne** avec message affiché quand un service est fermé, horaires, capacités, délai de préparation, jours d'ouverture ;
@@ -88,7 +95,7 @@ Content-Type: application/json
 | `src/worker.js` | API : comptes, sessions, créneaux, commandes, réservations, services, fermetures, caisse, administration, photos |
 | `migrations/` | Schéma de la base et données de départ |
 | `scripts/create-admin.mjs` | Création du compte administrateur (le mot de passe n'est jamais stocké en clair) |
-| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (158 contrôles), **uniquement en local** |
+| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (164 contrôles), **uniquement en local** |
 
 Sécurité :
 - **Mots de passe et sessions** :
@@ -141,7 +148,7 @@ Une fois le site en ligne et vérifié, le site ChatGPT Sites peut être arrêt�
 
 ## Variante : mettre en ligne sur Netlify + Turso (gratuit)
 
-La même API tourne aussi sur Netlify : `netlify/functions/api.mjs` branche `src/worker.js` sur une base **Turso** (libSQL, même SQL que D1) et sur **Netlify Blobs** pour les photos (`src/platform/`). La recette complète (158 contrôles) passe sur cette variante.
+La même API tourne aussi sur Netlify : `netlify/functions/api.mjs` branche `src/worker.js` sur une base **Turso** (libSQL, même SQL que D1) et sur **Netlify Blobs** pour les photos (`src/platform/`). La recette complète (164 contrôles) passe sur cette variante.
 
 1. Créer une base Turso et une clé d'accès (`turso db create leptitresto29`, `turso db tokens create leptitresto29`).
 2. Appliquer les migrations puis créer le compte admin :

@@ -61,7 +61,7 @@ export async function refreshTracker() {
 
 function panel() {
   return orders.map((o) => `<article class="tracker__order">
-    <header><strong>Retrait ${esc(slotLabel(o.date, o.time))}</strong><span>${money(o.subtotalCents)} · à régler sur place</span></header>
+    <header><strong>Retrait ${esc(slotLabel(o.date, o.time))}</strong><span>Total ${money(o.subtotalCents)}</span></header>
     ${orderSteps(o.status)}
     <p>${o.items.map((i) => `${i.quantity} × ${esc(i.productName)}`).join(' · ')}</p>
   </article>`).join('') + `<div class="tracker__actions">

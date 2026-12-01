@@ -117,7 +117,7 @@ function dashboard() {
     </div>
     <section class="kpis">
       <article><span>Réservations</span><strong>${live(o.reservations).length}</strong><small>${covers} couvert${covers > 1 ? 's' : ''}</small></article>
-      <article><span>Retraits</span><strong>${live(o.orders).length}</strong><small>${money(revenue)} à encaisser</small></article>
+      <article><span>Retraits</span><strong>${live(o.orders).length}</strong><small>${money(revenue)} de commandes</small></article>
       <article><span>Clients à valider</span><strong>${pendingCount()}</strong><small>${pendingCount() ? '<a href="/admin/clients">Valider maintenant</a>' : 'Tout est à jour'}</small></article>
     </section>
     <div class="admin-cols">
@@ -144,7 +144,7 @@ function dashboard() {
 // ---------- Cuisine en direct ----------
 
 const KITCHEN_COLS = [['TO_PREPARE', 'À préparer'], ['PREPARING', 'En préparation'], ['READY', 'Prêtes']];
-const NEXT_STEP = { TO_PREPARE: ['PREPARING', 'Lancer en cuisine', 'btn--ink'], PREPARING: ['READY', 'Commande prête', 'btn--gold'], READY: ['COLLECTED', 'Retirée et payée', 'btn--ink'] };
+const NEXT_STEP = { TO_PREPARE: ['PREPARING', 'Lancer en cuisine', 'btn--ink'], PREPARING: ['READY', 'Commande prête', 'btn--gold'], READY: ['COLLECTED', 'Commande retirée', 'btn--ink'] };
 let freshIds = new Set();
 
 function sinceLabel(iso) {
@@ -162,7 +162,7 @@ function kitchenCard(o) {
     <p class="kcard__who">${esc(o.name)} · <a href="tel:${esc(o.phone.replace(/[^\d+]/g, ''))}">${esc(o.phone)}</a></p>
     <ul class="kcard__items">${o.items.map((i) => `<li><b>${i.quantity}</b> ${esc(i.productName)}</li>`).join('')}</ul>
     ${o.note ? `<p class="kcard__note">« ${esc(o.note)} »</p>` : ''}
-    <p class="tiny">${money(o.subtotalCents)} à encaisser</p>
+    <p class="tiny">Total ${money(o.subtotalCents)}</p>
     <div class="kcard__actions">
       <button type="button" class="btn ${tone} btn--block" data-kitchen-next="${o.id}" data-status="${next}">${esc(label)}</button>
       <button type="button" class="btn btn--ghost btn--sm" data-print="${o.id}">${icon('printer', 16)}Ticket</button>
@@ -187,7 +187,7 @@ function cuisine() {
       return `<section class="kitchen__col" data-col="${status}"><header><h2>${esc(title)}</h2><b class="count">${list.length}</b></header>
         ${list.length ? list.map(kitchenCard).join('') : '<p class="kitchen__empty">Rien pour le moment.</p>'}</section>`;
     }).join('')}</div>
-    <p class="kitchen-done">${done.length} commande${done.length > 1 ? 's' : ''} retirée${done.length > 1 ? 's' : ''} aujourd’hui · ${money(done.reduce((sum, o) => sum + o.subtotalCents, 0))} encaissés.</p>
+    <p class="kitchen-done">${done.length} commande${done.length > 1 ? 's' : ''} retirée${done.length > 1 ? 's' : ''} aujourd’hui · ${money(done.reduce((sum, o) => sum + o.subtotalCents, 0))} au total.</p>
     <section class="card">
       <header class="card__head"><p class="eyebrow">Rupture</p><h2>Épuisés aujourd’hui</h2><p>Un produit épuisé ne peut plus être commandé pour aujourd’hui ; il revient tout seul demain.</p></header>
       <div class="soldout-row">${soldOutable.map((p) => `<label class="check-pill check-pill--danger"><input type="checkbox" data-soldout="${p.id}" ${p.soldOut ? 'checked' : ''}><span>${p.soldOut ? icon('close', 14) : ''}${esc(p.name)}</span></label>`).join('')}</div>
@@ -203,7 +203,7 @@ function printTicket(o) {
     <p>${esc(o.name)} · ${esc(o.phone)}</p>
     <ul>${o.items.map((i) => `<li><strong>${i.quantity} ×</strong> ${esc(i.productName)}</li>`).join('')}</ul>
     ${o.note ? `<p><strong>Note :</strong> ${esc(o.note)}</p>` : ''}
-    <p>Total à encaisser : <strong>${money(o.subtotalCents)}</strong></p>`;
+    <p>Total : <strong>${money(o.subtotalCents)}</strong></p>`;
   document.body.append(box);
   window.print();
 }
@@ -247,7 +247,7 @@ function creneaux() {
   </form>`;
   return `${head('Services & créneaux', 'Vos services en ligne.', 'Ouvrez ou fermez le click & collect et la réservation, réglez les créneaux et les fermetures exceptionnelles.')}
     <div class="admin-cols">
-      ${serviceForm('cc-form', 'clickCollectEnabled', 'clickCollectMessage', 'Click & collect', 'Commandes à emporter, payées au retrait.')}
+      ${serviceForm('cc-form', 'clickCollectEnabled', 'clickCollectMessage', 'Click & collect', 'Commandes à emporter, avec retrait sur créneau.')}
       ${serviceForm('res-form', 'reservationsEnabled', 'reservationsMessage', 'Réservations en ligne', 'Tables réservées depuis le site.')}
     </div>
     <section class="card">
@@ -776,7 +776,7 @@ export function mount(root) {
       if (status === 'CANCELLED' && kind === 'reservations') {
         reason = await ask({ title: 'Refuser cette réservation ?', message: 'Le créneau sera libéré.', input: { label: 'Motif communiqué au client', minLength: 3, maxLength: 300, placeholder: 'Ex. Fermeture exceptionnelle' }, confirmLabel: 'Refuser', danger: true });
       } else if (status === 'CANCELLED' || status === 'COLLECTED') {
-        reason = await ask({ title: status === 'CANCELLED' ? 'Annuler cette commande ?' : 'Commande retirée et payée ?', message: status === 'CANCELLED' ? 'Le créneau sera libéré.' : 'Les points de fidélité seront crédités au client.', confirmLabel: 'Confirmer', danger: status === 'CANCELLED' });
+        reason = await ask({ title: status === 'CANCELLED' ? 'Annuler cette commande ?' : 'Commande retirée ?', message: status === 'CANCELLED' ? 'Le créneau sera libéré.' : 'Les points de fidélité seront crédités au client.', confirmLabel: 'Confirmer', danger: status === 'CANCELLED' });
       }
       if (reason === false) { await refresh(); return; }
       return run(null, () => api(`/api/admin/${kind}/${t.dataset.statusId}`, { method: 'PATCH', body: { status, ...(typeof reason === 'string' ? { reason } : {}) } }), 'Statut mis à jour.');

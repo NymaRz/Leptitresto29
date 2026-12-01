@@ -36,6 +36,12 @@ const tomorrow = new Date(paris + 'T12:00:00Z'); tomorrow.setUTCDate(tomorrow.ge
 const DATE = tomorrow.toISOString().slice(0, 10);
 const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
 
+// Adresse IP de test (le serveur local la prend dans l'en-tête ; en ligne, c'est l'hébergeur qui l'impose).
+let ipSeq = 0;
+const runTag = Date.now() % 200;
+const testIp = () => ({ 'cf-connecting-ip': `10.${runTag}.${Math.floor(ipSeq / 200)}.${ipSeq++ % 200}` });
+const signup = (body) => ({ method: 'POST', body: { elapsed: 6000, ...body }, headers: testIp() });
+
 const guest = client();
 const customer = client();
 const admin = client();
@@ -62,13 +68,31 @@ check('en-têtes de sécurité', (r.headers.get('content-security-policy') || ''
 
 // Inscription
 const email = `client-${Date.now()}@test.local`;
-r = await customer('/api/auth/register', { method: 'POST', body: { name: 'Client Test', phone: '06 12 34 56 78', email, password: 'court' } });
+r = await customer('/api/auth/register', signup({ name: 'Client Test', phone: '06 12 34 56 78', email, password: 'court' }));
 check('mot de passe trop court → 400', r.status === 400);
-r = await customer('/api/auth/register', { method: 'POST', body: { name: 'Client Test', phone: '06 12 34 56 78', email, password: 'un-mot-de-passe-solide' } });
+r = await customer('/api/auth/register', signup({ name: 'Client Test', phone: '06 12 34 56 78', email, password: 'un-mot-de-passe-solide' }));
 check('inscription', r.status === 201 && r.data.user.role === 'customer' && r.data.user.verified === false);
 const customerId = r.data.user?.id;
-r = await guest('/api/auth/register', { method: 'POST', body: { name: 'Doublon', phone: '0612345678', email, password: 'un-mot-de-passe-solide' } });
+r = await guest('/api/auth/register', signup({ name: 'Doublon', phone: '0612345678', email, password: 'un-mot-de-passe-solide' }));
 check('e-mail déjà utilisé → 409', r.status === 409);
+
+// Anti-spam à l'inscription
+r = await guest('/api/auth/register', { method: 'POST', body: { name: 'Robot', phone: '0612345678', email: `robot-${Date.now()}@test.local`, password: 'un-mot-de-passe-solide', elapsed: 6000, website: 'https://spam.test' }, headers: testIp() });
+check('champ piège rempli → refus', r.status === 400);
+r = await guest('/api/auth/register', { method: 'POST', body: { name: 'Robot', phone: '0612345678', email: `robot-${Date.now()}@test.local`, password: 'un-mot-de-passe-solide', elapsed: 400 }, headers: testIp() });
+check('formulaire envoyé trop vite → refus', r.status === 400 && /trop vite/.test(r.data.error));
+r = await guest('/api/auth/register', signup({ name: 'Promo www.spam.test', phone: '0612345678', email: `lien-${Date.now()}@test.local`, password: 'un-mot-de-passe-solide' }));
+check('lien dans le nom → refus', r.status === 400 && /lien/.test(r.data.error));
+{
+  const ip = { 'cf-connecting-ip': `192.0.2.${runTag}` };
+  const flood = client();
+  const codes = [];
+  for (let i = 0; i < 6; i++) {
+    const res = await flood('/api/auth/register', { method: 'POST', body: { name: 'Inscription en masse', phone: '0612345678', email: `masse-${Date.now()}-${i}@test.local`, password: 'un-mot-de-passe-solide', elapsed: 6000 }, headers: ip });
+    codes.push(res.status);
+  }
+  check('6e inscription depuis la même connexion → 429', codes.slice(0, 5).every((c) => c === 201 || c === 429) && codes[5] === 429, codes.join(','));
+}
 r = await customer('/api/slots?kind=pickup&date=' + DATE);
 check('client non validé → 403', r.status === 403);
 r = await customer('/api/admin/overview?period=day&date=' + DATE);
@@ -355,7 +379,7 @@ check('connexion avec le mot de passe provisoire', r.status === 200);
 // Validation automatique des nouveaux comptes, puis suppression par le restaurant
 await admin('/api/admin/services', { method: 'PATCH', body: { requireValidation: false } });
 const auto = client();
-r = await auto('/api/auth/register', { method: 'POST', body: { name: 'Client Auto', phone: '06 22 33 44 55', email: `auto-${Date.now()}@test.local`, password: 'un-mot-de-passe-solide' } });
+r = await auto('/api/auth/register', signup({ name: 'Client Auto', phone: '06 22 33 44 55', email: `auto-${Date.now()}@test.local`, password: 'un-mot-de-passe-solide' }));
 check('compte validé automatiquement', r.status === 201 && r.data.user.verified === true);
 const autoId = r.data.user?.id;
 await admin('/api/admin/services', { method: 'PATCH', body: { requireValidation: true } });
@@ -373,7 +397,7 @@ check('commandes du compte supprimé effacées', !r.data.orders.some((o) => o.na
 // Suppression de son propre compte
 const leaving = client();
 const leavingEmail = `depart-${Date.now()}@test.local`;
-await leaving('/api/auth/register', { method: 'POST', body: { name: 'Client Départ', phone: '06 33 44 55 66', email: leavingEmail, password: 'un-mot-de-passe-solide' } });
+await leaving('/api/auth/register', signup({ name: 'Client Départ', phone: '06 33 44 55 66', email: leavingEmail, password: 'un-mot-de-passe-solide' }));
 r = await leaving('/api/me', { method: 'DELETE', body: { password: 'mauvais-mot-de-passe' } });
 check('suppression avec mauvais mot de passe → 403', r.status === 403);
 r = await leaving('/api/me', { method: 'DELETE', body: { password: 'un-mot-de-passe-solide' } });
@@ -483,6 +507,24 @@ check('autre origine → 403', r.status === 403);
 r = await customer('/api/auth/logout', { method: 'POST' });
 r = await customer('/api/session');
 check('déconnexion', r.data.user === null);
+
+// Anti-accaparement : 3 commandes et 3 réservations à venir au plus par compte
+{
+  const greedy = client();
+  r = await greedy('/api/auth/register', signup({ name: 'Client Gourmand', phone: '06 44 55 66 77', email: `gourmand-${Date.now()}@test.local`, password: 'un-mot-de-passe-solide' }));
+  const greedyId = r.data.user?.id;
+  await admin('/api/admin/customers/' + greedyId, { method: 'PATCH', body: { verified: true } });
+  const pickups = (await greedy('/api/slots?kind=pickup&date=' + DATE)).data.slots.filter((x) => x.available).map((x) => x.time);
+  const codes = [];
+  for (const time of pickups.slice(0, 4)) codes.push((await greedy('/api/orders', { method: 'POST', body: { date: DATE, time, items: [{ productId: burger.id, quantity: 1 }] } })).status);
+  r = await greedy('/api/orders', { method: 'POST', body: { date: DATE, time: pickups[4] || pickups[0], items: [{ productId: burger.id, quantity: 1 }] } });
+  check('4e commande en cours → refus', codes.slice(0, 3).every((c) => c === 201) && codes[3] === 409, codes.join(','));
+  const tables = (await greedy('/api/slots?kind=reservation&date=' + DATE)).data.slots.filter((x) => x.available).map((x) => x.time);
+  const bookings = [];
+  for (const time of tables.slice(0, 4)) bookings.push((await greedy('/api/reservations', { method: 'POST', body: { phone: '06 44 55 66 77', guests: 2, date: DATE, time } })).status);
+  check('4e réservation à venir → refus', bookings.slice(0, 3).every((c) => c === 201) && bookings[3] === 409, bookings.join(','));
+  await admin('/api/admin/customers/' + greedyId, { method: 'DELETE' }); // libère les créneaux pour les prochaines recettes
+}
 
 // Remise des réglages d'origine
 r = await admin('/api/admin/settings', { method: 'PATCH', body: originalSettings });
