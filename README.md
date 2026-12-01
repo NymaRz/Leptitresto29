@@ -152,6 +152,8 @@ Une fois le site en ligne et vérifié, le site ChatGPT Sites peut être arrêt�
 
 ## Variante : mettre en ligne sur Netlify + Turso (gratuit)
 
+**Variante Cloudflare + Turso** (`wrangler.turso.jsonc`, `src/platform/cloudflare-turso.js`) : le Worker sert le site et l'API, avec la **même base Turso** que la version Netlify (aucune donnée à recopier) et les photos dans Cloudflare KV ; une photo pas encore copiée est reprise automatiquement depuis l'ancien site (`MEDIA_FALLBACK_ORIGIN`). Déploiement : `npx wrangler kv namespace create MEDIA -c wrangler.turso.jsonc` (identifiant à reporter dans le fichier), `npx wrangler secret put TURSO_AUTH_TOKEN -c wrangler.turso.jsonc`, puis `npx wrangler deploy -c wrangler.turso.jsonc`. À noter : la vérification d'un mot de passe (PBKDF2, 100 000 itérations) prend environ 17 ms de calcul, au-delà des 10 ms par requête de l'offre gratuite Workers ; l'offre Workers Paid n'a pas cette limite.
+
 La même API tourne aussi sur Netlify : `netlify/functions/api.mjs` branche `src/worker.js` sur une base **Turso** (libSQL, même SQL que D1) et sur **Netlify Blobs** pour les photos (`src/platform/`). La recette complète (176 contrôles) passe sur cette variante.
 
 1. Créer une base Turso et une clé d'accès (`turso db create leptitresto29`, `turso db tokens create leptitresto29`).
