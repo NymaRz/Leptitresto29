@@ -48,7 +48,8 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
   - clients : liste « À valider » séparée des clients validés, recherche, blocage, mot de passe provisoire, suppression ;
   - services et créneaux : **interrupteurs click & collect et réservations en ligne** avec message affiché quand un service est fermé, horaires, capacités, délai de préparation, jours d'ouverture ;
   - **fermetures exceptionnelles** d'une journée ou d'un créneau ;
-  - **caisse L'Addition** : état en clair et étapes à suivre, réglages techniques (Chift, envoi direct) rangés à part ;
+  - **Relier la caisse** : guide pas à pas écrit pour être suivi sans connaissances techniques, avec deux chemins au choix : **A. avec Chift** (conseillé, 9 étapes) ou **B. directement avec L'Addition** (5 étapes). Chaque étape dit où aller (L'Addition, Chift, le site), quoi faire, « c'est bon quand… » et « bloqué ? ». Messages prêts à copier pour Chift et L'Addition, codes Chift saisis dans l'étape même, test de connexion avec des messages d'erreur clairs, **code secret de la caisse créé en un clic** (affiché une seule fois, seule son empreinte est gardée). Le site coche lui-même les étapes qu'il peut vérifier, et la progression est enregistrée ;
+  - **caisse L'Addition** : état réel de la liaison, seuils de fermeture, réglages techniques (Chift, envoi direct) rangés à part ;
   - carte avec recherche, ajout replié et photo par produit ; textes du site ; burger de la semaine (photo déposée, nom, passage à l'exposition) ; **exposition** ;
   - **Mon compte** : changement du mot de passe administrateur.
 - **Exposition** (`/exposition`) : galerie des burgers de la semaine passés, avec agrandissement, flèches, clavier, balayage sur mobile et partage. Un burger du carrousel y passe d'un clic (« Exposer »).
@@ -60,7 +61,7 @@ Données reprises du site d'origine le 25/11/2026 : textes, carte complète (42 
 
 ### Via Chift (recommandé)
 
-[Chift](https://docs.chift.eu) est une API unifiée de caisses qui dispose d'un connecteur L'Addition. Le site lit, pendant les services, les tickets du jour (heure, nombre de couverts) et les rattache aux créneaux. Les seuils de fermeture s'appliquent ensuite. Chift ne donne pas accès aux réservations futures : la fermeture automatique porte sur la journée en cours.
+[Chift](https://docs.chift.eu) est une API unifiée de caisses qui dispose d'un connecteur L'Addition. Le site lit, pendant les services, les tickets du jour (heure, nombre de couverts) et les rattache aux créneaux. Les seuils de fermeture s'appliquent ensuite. Chift ne donne pas accès aux réservations futures : la fermeture automatique porte sur la journée en cours. Pour essayer le guide sans compte Chift, une fausse API locale peut être branchée en local avec `CHIFT_API_URL=http://127.0.0.1:…` dans `.dev.vars` (cette variable n'est jamais lue en ligne sur Netlify).
 
 1. L'Addition Premium (nécessaire aux intégrations).
 2. Compte Chift (sur devis), clé API sur `chift.app/api-keys` : **Account ID**, **Client ID**, **Client Secret**.
@@ -87,7 +88,7 @@ Content-Type: application/json
 - Format accepté aussi : `{ "date": "…", "reservations": [ { "time": "19:30", "couverts": 4 } ] }`. Chaque envoi remplace la journée.
 - Chaque réservation de la caisse est rattachée au créneau du site qui contient son heure.
 - Lecture côté caisse (même jeton) : `GET /api/caisse/v1/creneaux?date=…` (état de chaque créneau), `/reservations?date=…` et `/commandes?date=…` (ce qui a été pris sur le site).
-- Jeton : `npx wrangler secret put CAISSE_API_TOKEN` en ligne, fichier `.dev.vars` en local (non versionné). À transmettre uniquement à L'Addition ou à l'intégrateur.
+- Jeton : le plus simple est de le créer dans *Administration → Relier la caisse* (chemin B) ; renouveler le code invalide l'ancien. Il peut aussi être fourni par l'hébergeur (`npx wrangler secret put CAISSE_API_TOKEN`, ou `.dev.vars` en local, non versionné). À transmettre uniquement à L'Addition ou à l'intégrateur.
 
 ## Structure
 
@@ -97,7 +98,7 @@ Content-Type: application/json
 | `src/worker.js` | API : comptes, sessions, créneaux, commandes, réservations, services, fermetures, caisse, administration, photos |
 | `migrations/` | Schéma de la base et données de départ |
 | `scripts/create-admin.mjs` | Création du compte administrateur (le mot de passe n'est jamais stocké en clair) |
-| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (164 contrôles), **uniquement en local** |
+| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (176 contrôles), **uniquement en local** |
 
 Sécurité :
 - **Mots de passe et sessions** :
@@ -150,7 +151,7 @@ Une fois le site en ligne et vérifié, le site ChatGPT Sites peut être arrêt�
 
 ## Variante : mettre en ligne sur Netlify + Turso (gratuit)
 
-La même API tourne aussi sur Netlify : `netlify/functions/api.mjs` branche `src/worker.js` sur une base **Turso** (libSQL, même SQL que D1) et sur **Netlify Blobs** pour les photos (`src/platform/`). La recette complète (164 contrôles) passe sur cette variante.
+La même API tourne aussi sur Netlify : `netlify/functions/api.mjs` branche `src/worker.js` sur une base **Turso** (libSQL, même SQL que D1) et sur **Netlify Blobs** pour les photos (`src/platform/`). La recette complète (176 contrôles) passe sur cette variante.
 
 1. Créer une base Turso et une clé d'accès (`turso db create leptitresto29`, `turso db tokens create leptitresto29`).
 2. Appliquer les migrations puis créer le compte admin :

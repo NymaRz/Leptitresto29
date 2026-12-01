@@ -19,6 +19,7 @@ const SECTIONS = [
   ] },
   { group: 'Réglages', items: [
     { id: 'creneaux', label: 'Horaires & services', icon: 'sliders' },
+    { id: 'liaison', label: 'Relier la caisse', icon: 'bolt' },
     { id: 'caisse', label: 'Caisse L’Addition', icon: 'plug' },
     { id: 'compte', label: 'Mon compte', icon: 'lock' },
   ] },
@@ -70,7 +71,7 @@ export async function load(path) {
   if (data.section === 'carte' || data.section === 'cuisine') tasks.push(api('/api/admin/products').then((r) => { data.products = r.products; }));
   if (data.section === 'cuisine') tasks.push(api(`/api/admin/overview?period=day&date=${parisNow().date}`).then((r) => { data.kitchen = r; }));
   if (data.section === 'creneaux') tasks.push(api('/api/admin/blocks').then((r) => { data.blocks = r.blocks; }));
-  if (data.section === 'caisse') tasks.push(api('/api/admin/caisse').then((r) => { data.caisse = r; }), api('/api/admin/chift').then((r) => { data.chift = r; }));
+  if (data.section === 'caisse' || data.section === 'liaison') tasks.push(api('/api/admin/caisse').then((r) => { data.caisse = r; }), api('/api/admin/chift').then((r) => { data.chift = r; }));
   if (data.section === 'contenu' || data.section === 'carrousel') tasks.push(loadPublic());
   if (data.section === 'exposition') tasks.push(api('/api/admin/exhibits').then((r) => { data.exhibits = r.exhibits; }));
   await Promise.all(tasks);
@@ -344,13 +345,316 @@ function creneaux() {
     </section>`;
 }
 
+// ---------- Relier la caisse : guide pas à pas ----------
+// Écrit pour être suivi sans connaissances techniques : une action par ligne, « c'est bon quand… »,
+// « bloqué ? ». Le site coche lui-même les étapes qu'il peut vérifier.
+
+const WHERE = {
+  laddition: 'Chez L’Addition',
+  chift: 'Chez Chift',
+  both: 'L’Addition + Chift',
+  site: 'Ici, sur le site',
+  contact: 'Téléphone ou e-mail',
+};
+const outLink = (href, label) => `<a class="btn btn--sm btn--ghost" href="${href}" target="_blank" rel="noopener noreferrer">${icon('external', 16)}${esc(label)}</a>`;
+const copyBox = (id, value) => `<div class="copybox"><textarea id="${id}" readonly rows="9" aria-label="Message à copier">${esc(value)}</textarea><button type="button" class="btn btn--sm btn--ink" data-copy="${id}">Copier le message</button></div>`;
+const stamp = (iso) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Europe/Paris' }).format(new Date(iso));
+
+function guideSteps(path) {
+  const c = data.caisse;
+  const ch = data.chift || { config: {} };
+  const cfg = ch.config;
+  const name = state.content?.restaurantName || 'Le P’tit Resto 29';
+  const hint = (t) => `<small class="field__hint">${esc(t)}</small>`;
+
+  const premium = {
+    id: 'premium', where: 'laddition', time: '5 min', title: 'Vérifie que tu as L’Addition Premium',
+    html: `<p>Toutes les liaisons avec L’Addition demandent l’abonnement <b>Premium</b>. On vérifie d’abord ça.</p>
+      <ol class="gdo">
+        <li>Ouvre le site <b>reporting.laddition.com</b> et connecte-toi avec tes codes L’Addition habituels.</li>
+        <li>Clique sur la case <b>« Activation partenaires »</b> (parfois écrite en anglais : <i>Partner Activation</i>).</li>
+        ${path === 'chift' ? '<li>Dans la liste, cherche la tuile <b>« Chift »</b>.</li>' : '<li>Tu vois la liste des partenaires de L’Addition : ton abonnement permet les liaisons.</li>'}
+      </ol>
+      <div class="gstep__links">${outLink('https://reporting.laddition.com', 'Ouvrir le reporting L’Addition')}</div>`,
+    ok: path === 'chift' ? 'tu vois la tuile Chift. Un petit cadenas fermé en bas à droite ? C’est normal, on l’ouvre à l’étape 3.' : 'tu vois la case « Activation partenaires » et la liste des partenaires.',
+    stuck: 'pas de case « Activation partenaires » ? Il te manque l’abonnement Premium : appelle ton conseiller L’Addition et demande « L’Addition Premium ».',
+  };
+
+  const activate = {
+    id: 'activer', where: 'site', time: '1 min', title: 'Allume la fermeture automatique',
+    auto: () => (path === 'chift' ? cfg.enabled : true) && c.config.enabled,
+    html: `<p>Dis au site à partir de quand une heure est « pleine » dans la caisse.</p>
+      ${(path === 'chift' ? cfg.enabled : true) && c.config.enabled
+        ? `<p class="gstate gstate--ok">${icon('check', 18)}Allumée : une heure ferme sur le site dès ${c.config.reservationThreshold || '—'} réservation(s)${c.config.coversThreshold ? ` ou ${c.config.coversThreshold} couverts` : ''} dans la caisse.</p>
+          <div class="gstep__links"><button type="button" class="btn btn--sm btn--ghost" data-guide-off>Éteindre</button><a class="btn btn--sm btn--ghost" href="/admin/caisse">Réglages fins</a></div>`
+        : `<form class="gform" data-guide-activate>
+          <div class="form-grid">
+            <label class="field"><span>Plein à partir de… réservations</span><input name="reservationThreshold" type="number" min="1" max="500" required value="${c.config.reservationThreshold || 4}">${hint('Ex. 4 : dès 4 tables réservées à la même heure dans la caisse, le site ferme cette heure-là.')}</label>
+            <label class="field"><span>Ou à partir de… couverts</span><input name="coversThreshold" type="number" min="0" max="2000" value="${c.config.coversThreshold || 0}">${hint('0 = ne pas compter les couverts.')}</label>
+          </div>
+          <div class="form-actions"><button class="btn btn--ink">${icon('bolt', 18)}Allumer</button></div>
+        </form>`}`,
+    ok: 'le message vert « Allumée » s’affiche.',
+    stuck: 'un message rouge ? Mets au moins 1 dans « réservations ».',
+  };
+
+  const sync = c.lastSync;
+  const fromChift = sync?.source === 'chift';
+  // Seules comptent les données arrivées par le chemin choisi, avec les codes actuels.
+  const received = path === 'chift'
+    ? Boolean(sync && fromChift && ch.status?.ok && sync.at >= ch.status.at)
+    : Boolean(sync && !fromChift && c.tokenCreatedAt && sync.at >= c.tokenCreatedAt);
+  const verify = {
+    id: 'verifier', where: 'site', time: path === 'chift' ? '1 min, pendant un service' : '1 min, une fois l’envoi branché', title: 'Vérifie que les chiffres arrivent',
+    auto: () => received,
+    html: `${path === 'chift'
+        ? '<p>Attends un service où la caisse a des tickets, puis clique le bouton. Le site va lire la caisse tout de suite (sinon il le fait tout seul toutes les 5 minutes).</p>'
+        : '<p>Quand L’Addition t’a dit « c’est branché », clique le bouton pour regarder si leurs chiffres sont arrivés.</p>'}
+      ${received
+        ? `<p class="gstate gstate--ok">${icon('check', 18)}Dernières données reçues ${esc(stamp(sync.at))}${sync.orders !== undefined ? ` · ${sync.orders} ticket(s) lu(s)` : ''}${sync.slots !== undefined ? ` · ${sync.slots} heure(s) remplie(s)` : ''}.</p>`
+        : '<p class="gstate">Rien reçu pour l’instant.</p>'}
+      <div class="gstep__links">${path === 'chift' ? '<button type="button" class="btn btn--sm btn--ink" data-chift="sync">Synchroniser maintenant</button>' : '<button type="button" class="btn btn--sm btn--ink" data-guide-refresh>Regarder à nouveau</button>'}</div>`,
+    ok: 'tu vois « Dernières données reçues » avec la date d’aujourd’hui.',
+    stuck: path === 'chift'
+      ? 'rien ne vient ? Vérifie que l’iPad de la caisse est allumé et connecté à internet, puis refais l’étape « Teste depuis le site ».'
+      : 'rien ne vient après leur feu vert ? Rappelle L’Addition et vérifie avec eux l’adresse et le code secret.',
+  };
+
+  if (path === 'direct') {
+    const message = `Bonjour,
+
+Je suis le restaurant ${name}, abonné L’Addition Premium. Je voudrais que ma caisse envoie à mon site internet le nombre de réservations et de couverts par heure, à chaque changement (ou toutes les 5 minutes).
+
+Adresse : PUT ${c.endpoint}
+En-tête : Authorization: Bearer <le code secret, que je vous donne à part>
+Contenu (JSON) : {"date": "2026-12-24", "slots": [{"time": "19:30", "reservations": 5, "couverts": 18}]}
+Chaque envoi remplace la journée indiquée (de la veille jusqu’à 120 jours à l’avance).
+
+Pouvez-vous le mettre en place, ou m’indiquer un partenaire qui sait le faire ?
+
+Merci !`;
+    return [
+      premium,
+      {
+        id: 'code', where: 'site', time: '1 min', title: 'Crée le code secret du site',
+        auto: () => Boolean(c.tokenCreatedAt), // un code installé chez l'hébergeur ne compte pas : tu ne le connais pas
+        html: `<p>Ce code, c’est comme la clé de la maison : la caisse en a besoin pour déposer ses chiffres sur ton site. Ne le donne qu’à L’Addition.</p>
+          ${c.tokenCreatedAt
+            ? `<p class="gstate gstate--ok">${icon('check', 18)}Code créé ${esc(stamp(c.tokenCreatedAt))}${c.tokenHint ? ` (il finit par « …${esc(c.tokenHint)} »)` : ''}.</p>
+              <div class="gstep__links"><button type="button" class="btn btn--sm btn--ghost" data-caisse-token>Créer un nouveau code</button></div>`
+            : '<div class="gstep__links"><button type="button" class="btn btn--ink" data-caisse-token>Créer le code secret</button></div>'}`,
+        ok: 'le site t’a montré le code et tu l’as noté dans un endroit sûr (il ne s’affiche qu’une fois).',
+        stuck: 'code perdu ? Crée-en un nouveau : l’ancien arrête de marcher, donne le nouveau à L’Addition.',
+      },
+      {
+        id: 'demande', where: 'contact', time: '10 min, puis leur réponse', title: 'Demande à L’Addition de brancher l’envoi',
+        html: `<ol class="gdo">
+            <li>Appelle ton conseiller L’Addition (ou le support) et dis : « Je voudrais que ma caisse envoie à mon site le nombre de réservations par heure. »</li>
+            <li>Envoie-leur ensuite ce message par e-mail (bouton « Copier », puis colle-le dans ton e-mail).</li>
+            <li>Donne-leur le code secret <b>à part</b> : au téléphone, ou dans un deuxième e-mail. Jamais dans le même message.</li>
+          </ol>
+          ${copyBox('msg-laddition', message)}`,
+        ok: 'L’Addition (ou un de ses partenaires) te confirme que l’envoi est programmé.',
+        stuck: 'ils disent que ce n’est pas possible ? Pas grave : prends le chemin A (Chift), que tu peux finir tout seul.',
+        extra: '<button type="button" class="btn btn--sm btn--ghost" data-guide-path="chift">Passer au chemin A (Chift)</button>',
+      },
+      activate,
+      verify,
+    ];
+  }
+
+  const chiftMessage = `Bonjour,
+
+Je suis le restaurant ${name}. Mon site internet doit lire les tickets de ma caisse L’Addition grâce à votre connecteur L’Addition (API caisse : commandes du jour, heure et nombre de couverts).
+
+Pouvez-vous m’envoyer un devis et m’ouvrir un accès à votre plateforme ? Un seul restaurant, un seul point de vente.
+
+Merci !`;
+  const locations = data.chiftLocations || [];
+  return [
+    premium,
+    {
+      id: 'chift-compte', where: 'contact', time: '5 min, puis leur réponse', title: 'Demande un compte chez Chift',
+      html: `<p>Chift, c’est un « traducteur » entre ta caisse et ton site. C’est payant, sur devis.</p>
+        <ol class="gdo">
+          <li>Ouvre le site <b>chift.eu</b> et va sur leur page de contact.</li>
+          <li>Clique « Copier le message », puis colle-le dans leur formulaire et envoie.</li>
+          <li>Attends leur réponse (souvent quelques jours) et signe le devis s’il te va.</li>
+        </ol>
+        ${copyBox('msg-chift', chiftMessage)}
+        <div class="gstep__links">${outLink('https://www.chift.eu', 'Ouvrir chift.eu')}</div>`,
+      ok: 'Chift t’envoie un e-mail avec ton accès à leur site (chift.app).',
+      stuck: 'pas de réponse après 3 jours ? Renvoie le même message.',
+    },
+    {
+      id: 'deverrouiller', where: 'laddition', time: '5 min, puis leur réponse', title: 'Ouvre le cadenas de la tuile Chift',
+      html: `<ol class="gdo">
+          <li>Retourne sur <b>reporting.laddition.com</b> → <b>« Activation partenaires »</b> → tuile <b>Chift</b>.</li>
+          <li>Le cadenas est fermé ? Clique <b>« Déverrouiller »</b> (<i>Unlock</i>). L’Addition t’envoie un devis.</li>
+          <li>Signe le devis. Le cadenas s’ouvre (ça peut prendre quelques jours).</li>
+        </ol>
+        <div class="gstep__links">${outLink('https://reporting.laddition.com', 'Ouvrir le reporting L’Addition')}</div>`,
+      ok: 'le cadenas de la tuile Chift est ouvert.',
+      stuck: 'toujours fermé après la signature ? Appelle L’Addition : « J’ai signé le devis Chift, pouvez-vous débloquer la tuile ? »',
+    },
+    {
+      id: 'cle', where: 'chift', time: '5 min', title: 'Crée ta clé chez Chift et recopie-la ici',
+      auto: () => Boolean(cfg.accountId && cfg.clientId && ch.secretSet),
+      html: `<ol class="gdo">
+          <li>Connecte-toi sur <b>chift.app</b> avec l’accès reçu par e-mail.</li>
+          <li>Ouvre le menu <b>« API Keys »</b> et clique <b>« Add API Key »</b>. Choisis une clé de <b>production</b> (pas « sandbox » : ça, c’est pour les essais).</li>
+          <li>Chift affiche 3 codes. Recopie-les tout de suite ci-dessous, puis clique « Enregistrer ». <b>Attention : le Client Secret ne s’affiche qu’une seule fois.</b></li>
+        </ol>
+        <div class="gstep__links">${outLink('https://chift.app', 'Ouvrir chift.app')}</div>
+        <form class="gform" data-guide-chift autocomplete="off">
+          <div class="form-grid">
+            <label class="field"><span>Account ID</span><input name="accountId" maxlength="100" spellcheck="false" value="${esc(cfg.accountId || '')}">${hint('En haut à gauche de la page « API Keys ».')}</label>
+            <label class="field"><span>Client ID</span><input name="clientId" maxlength="100" spellcheck="false" value="${esc(cfg.clientId || '')}"></label>
+            <label class="field"><span>Client Secret</span><input name="clientSecret" type="password" maxlength="500" autocomplete="new-password" placeholder="${ch.secretSet ? '•••••• déjà enregistré' : 'Affiché une seule fois'}"></label>
+          </div>
+          <div class="form-actions"><button class="btn btn--ink">Enregistrer les codes</button></div>
+        </form>`,
+      ok: 'le badge « Vérifié par le site » apparaît en bas de cette étape.',
+      stuck: 'Client Secret perdu ? Crée une nouvelle clé chez Chift et recopie les 3 nouveaux codes.',
+    },
+    {
+      id: 'consumer', where: 'chift', time: '3 min', title: 'Crée ton restaurant chez Chift',
+      auto: () => Boolean(cfg.consumerId),
+      html: `<ol class="gdo">
+          <li>Sur chift.app, ouvre le menu <b>« Consumers »</b> et clique <b>« Add consumer »</b>.</li>
+          <li>Nom : <b>${esc(name)}</b>. Valide.</li>
+          <li>Copie son identifiant (<b>Consumer ID</b>) et colle-le ci-dessous.</li>
+        </ol>
+        <form class="gform" data-guide-chift autocomplete="off">
+          <div class="form-grid"><label class="field"><span>Consumer ID</span><input name="consumerId" maxlength="100" spellcheck="false" value="${esc(cfg.consumerId || '')}"></label></div>
+          <div class="form-actions"><button class="btn btn--ink">Enregistrer</button></div>
+        </form>`,
+      ok: 'le badge « Vérifié par le site » apparaît en bas de cette étape.',
+      stuck: `tu ne trouves pas ? Écris à Chift : « Pouvez-vous créer le consumer du ${name} et m’envoyer son Consumer ID et son lien de connexion L’Addition ? »`,
+    },
+    {
+      id: 'brancher', where: 'both', time: '10 min', title: 'Branche ta caisse sur Chift',
+      html: `<ol class="gdo">
+          <li><b>Chez L’Addition</b>, sur la tuile Chift (cadenas ouvert) : clique <b>« Configurer »</b>, puis <b>« Démarrer la configuration »</b>.</li>
+          <li>Une clé s’affiche (un long code). Copie-la.</li>
+          <li><b>Chez Chift</b>, ouvre ton restaurant (menu « Consumers ») et lance la connexion <b>L’Addition</b>.</li>
+          <li>Sur l’écran « Connexion » : écris un nom (ex. « Caisse »), colle la clé, puis clique <b>« Connecter »</b>.</li>
+          <li><b>Retourne chez L’Addition</b> et clique <b>« Vérifier la connexion »</b> (<i>Verify Connection</i>).</li>
+        </ol>`,
+      ok: 'la tuile Chift apparaît dans tes « partenaires actifs » chez L’Addition.',
+      stuck: 'clé perdue ? Chez L’Addition, le petit (i) en haut à gauche de la tuile Chift la réaffiche. Et l’iPad de la caisse doit rester connecté à internet.',
+    },
+    {
+      id: 'tester', where: 'site', time: '1 min', title: 'Teste depuis le site',
+      auto: () => Boolean(ch.status?.ok),
+      html: `<p>Clique le bouton : le site demande à Chift s’il voit bien ta caisse.</p>
+        ${ch.status ? (ch.status.ok
+          ? `<p class="gstate gstate--ok">${icon('check', 18)}Connexion réussie ${esc(stamp(ch.status.at))}.</p>`
+          : `<p class="gstate gstate--ko"><b>Ça n’a pas marché :</b> ${esc(ch.status.error || 'erreur inconnue')}</p>`) : ''}
+        <div class="gstep__links"><button type="button" class="btn btn--sm btn--ink" data-chift="test">${icon('plug', 16)}Tester la connexion</button></div>
+        ${locations.length > 1 ? `<form class="gform" data-guide-chift>
+          <label class="field"><span>Ta caisse a plusieurs points de vente : lequel est le restaurant ?</span><select class="select" name="locationId"><option value="">Tous</option>${locations.map((l) => `<option value="${esc(l.id)}" ${l.id === cfg.locationId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
+          <div class="form-actions"><button class="btn btn--ink btn--sm">Enregistrer</button></div>
+        </form>` : ''}`,
+      ok: 'le message vert « Connexion réussie » s’affiche.',
+      stuck: 'lis le message rouge : il dit quelle étape refaire.',
+    },
+    activate,
+    verify,
+  ];
+}
+
+function liaison() {
+  const g = data.caisse.guide || { path: '', done: [] };
+  if (!g.path) {
+    return `${head('Réglages', 'Relier la caisse.', 'Le guide pas à pas pour brancher ta caisse L’Addition sur le site. Une seule chose à faire à la fois, et le site vérifie pour toi dès qu’il le peut.')}
+      <section class="card">
+        <header class="card__head"><h2>À quoi ça sert ?</h2></header>
+        <ol class="why">
+          <li>${icon('calendar', 24)}<span><b>La caisse sait</b> quand la salle est pleine.</span></li>
+          <li>${icon('wifi', 24)}<span><b>Elle le dit au site</b>, toute seule.</span></li>
+          <li>${icon('check', 24)}<span><b>Le site ferme cette heure-là</b> : personne ne peut réserver une table qui n’existe plus.</span></li>
+        </ol>
+        <p class="tiny">C’est facultatif : le site marche très bien sans. Tu peux t’arrêter à n’importe quelle étape : le site se souvient où tu en es.</p>
+      </section>
+      <section class="card">
+        <header class="card__head"><h2>Avant de commencer, il te faut</h2></header>
+        <ul class="need">
+          <li>${icon('lock', 20)}<span>Tes codes du site <b>reporting.laddition.com</b> (les mêmes que d’habitude).</span></li>
+          <li>${icon('star', 20)}<span>L’abonnement <b>L’Addition Premium</b> (obligatoire pour toute liaison : l’étape 1 le vérifie).</span></li>
+          <li>${icon('bell', 20)}<span>Ta boîte e-mail, pour recevoir les devis.</span></li>
+          <li>${icon('external', 20)}<span>Un ordinateur : plus simple qu’un téléphone pour copier-coller.</span></li>
+        </ul>
+      </section>
+      <h2 class="guide-choose">Choisis ton chemin</h2>
+      <section class="paths">
+        <article class="path-card path-card--best">
+          <span class="path-card__tag">Conseillé</span>
+          <p class="eyebrow">Chemin A</p><h2>Avec Chift</h2>
+          <p>Chift est un service qui sert de traducteur entre ta caisse et ton site.</p>
+          <ul class="path-card__facts">
+            <li class="is-plus">${icon('check', 18)}Tu peux tout faire toi-même avec ce guide, et le site teste la liaison.</li>
+            <li class="is-plus">${icon('check', 18)}Le site voit les tables du jour dans la caisse, mises à jour toutes les 5 minutes.</li>
+            <li class="is-minus">${icon('clock', 18)}Deux devis à signer (L’Addition et Chift) : compte 1 à 2 semaines.</li>
+          </ul>
+          <button type="button" class="btn btn--gold" data-guide-path="chift">Choisir le chemin A</button>
+        </article>
+        <article class="path-card">
+          <p class="eyebrow">Chemin B</p><h2>Directement avec L’Addition</h2>
+          <p>L’Addition (ou un de ses partenaires) programme l’envoi des chiffres vers ton site.</p>
+          <ul class="path-card__facts">
+            <li class="is-plus">${icon('check', 18)}Un seul interlocuteur : L’Addition.</li>
+            <li class="is-plus">${icon('check', 18)}Peut aussi envoyer les réservations des jours suivants.</li>
+            <li class="is-minus">${icon('close', 18)}Ils doivent accepter de le faire : ce n’est pas garanti.</li>
+          </ul>
+          <button type="button" class="btn btn--ink" data-guide-path="direct">Choisir le chemin B</button>
+        </article>
+      </section>
+      <p class="guide-hint">${icon('bolt', 18)}<span>Tu hésites ? Prends le <b>chemin A</b> : c’est celui que tu peux finir tout seul.</span></p>`;
+  }
+  const steps = guideSteps(g.path);
+  const states = steps.map((st) => (st.auto ? Boolean(st.auto()) : g.done.includes(st.id)));
+  const current = states.indexOf(false);
+  const doneCount = states.filter(Boolean).length;
+  const label = g.path === 'chift' ? 'Chemin A · avec Chift' : 'Chemin B · directement avec L’Addition';
+  return `${head('Réglages', 'Relier la caisse.', 'Fais les étapes dans l’ordre. Chaque étape dit où aller, quoi faire, et comment savoir que c’est bon.')}
+    <section class="card guide-progress">
+      <div class="guide-progress__top">
+        <div><p class="eyebrow">${esc(label)}</p><h2>${current === -1 ? 'C’est fini, bravo !' : `Étape ${current + 1} sur ${steps.length}`}</h2></div>
+        <button type="button" class="btn btn--sm btn--ghost" data-guide-path="">Changer de chemin</button>
+      </div>
+      <progress max="${steps.length}" value="${doneCount}" aria-label="Progression">${doneCount} / ${steps.length}</progress>
+      <p class="tiny">${doneCount} étape${doneCount > 1 ? 's' : ''} faite${doneCount > 1 ? 's' : ''} sur ${steps.length}. Le site se souvient où tu en es.</p>
+    </section>
+    ${current === -1 ? `<section class="card guide-done">${icon('check', 28)}<div><h2>La caisse est reliée.</h2><p>Le site ferme maintenant tout seul une heure pleine dans la caisse. Pour changer les seuils plus tard : <a href="/admin/caisse">Caisse L’Addition</a>.</p></div></section>` : ''}
+    <ol class="gsteps">${steps.map((st, i) => `<li class="gstep${states[i] ? ' is-done' : ''}${i === current ? ' is-current' : ''}" id="etape-${st.id}">
+      <details ${i === current ? 'open' : ''}>
+        <summary>
+          <span class="gstep__num" aria-hidden="true">${states[i] ? icon('check', 18) : i + 1}</span>
+          <span class="gstep__title"><strong>${esc(st.title)}</strong><small><span class="where where--${st.where}">${esc(WHERE[st.where])}</span><span>${esc(st.time)}</span>${states[i] ? '<span class="where where--done">Fait</span>' : ''}</small></span>
+        </summary>
+        <div class="gstep__body">
+          ${st.html}
+          <p class="gstep__ok">${icon('check', 18)}<span><b>C’est bon quand</b> ${esc(st.ok)}</span></p>
+          <p class="gstep__stuck"><b>Bloqué ?</b> ${esc(st.stuck.charAt(0).toUpperCase() + st.stuck.slice(1))}</p>
+          ${st.extra || ''}
+          <div class="gstep__foot">${st.auto
+            ? (states[i] ? '<span class="badge badge--ok">Vérifié par le site</span>' : '<span class="badge badge--wait">Le site cochera cette étape tout seul</span>')
+            : `<label class="check-pill check-pill--big"><input type="checkbox" data-guide-done="${st.id}" ${states[i] ? 'checked' : ''}><span>${icon('check', 18)}C’est fait</span></label>`}</div>
+        </div>
+      </details>
+    </li>`).join('')}</ol>`;
+}
+
 // ---------- Caisse L'Addition ----------
 
 function caisse() {
   const c = data.caisse;
   const cfg = c.config;
   const ch = data.chift;
-  const linked = Boolean(ch?.config?.enabled || c.lastSync);
+  const chiftOn = Boolean(ch?.config?.enabled && ch?.status?.ok);
+  const directOn = Boolean(c.tokenConfigured && c.lastSync && c.lastSync.source !== 'chift');
+  const linked = chiftOn || directOn;
   const fmt = (iso) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Paris' }).format(new Date(iso));
   const endpoint = `${location.origin}/api/caisse/v1/creneaux`;
   const example = JSON.stringify({ date: addDays(parisNow().date, 1), slots: [{ time: '19:30', reservations: 5, couverts: 18 }, { time: '20:00', reservations: 2, couverts: 6 }] }, null, 2);
@@ -358,14 +662,12 @@ function caisse() {
   return `${head('Réglages', 'Caisse L’Addition.', 'Facultatif : le site fonctionne très bien sans. Une fois la caisse reliée, un créneau déjà très chargé en caisse se ferme tout seul sur le site.')}
     <section class="card status-card">
       <div class="status-card__main">${icon('plug', 26)}<div>
-        <p class="eyebrow">État</p><h2>${linked ? 'Caisse reliée' : 'Pas encore reliée'}</h2>
-        <p>${linked ? (c.lastSync ? `Dernières données reçues le ${esc(fmt(c.lastSync.at))}.` : 'Synchronisation Chift activée.') : 'Rien à faire pour le moment. Le jour où vous voulez relier L’Addition :'}</p>
+        <p class="eyebrow">État</p><h2>${linked ? (cfg.enabled ? 'Caisse reliée' : 'Caisse reliée, fermeture éteinte') : 'Pas encore reliée'}</h2>
+        <p>${linked ? (c.lastSync ? `Dernières données reçues le ${esc(fmt(c.lastSync.at))}.` : 'Synchronisation Chift activée.') : 'Rien à faire pour le moment. Le jour où vous voulez relier L’Addition, l’onglet « Relier la caisse » vous guide.'}</p>
       </div></div>
-      ${linked ? '' : `<ol class="steps steps--simple">
-        <li>Passer à l’offre <strong>L’Addition Premium</strong> (nécessaire aux intégrations).</li>
-        <li>Ouvrir un compte <strong>Chift</strong> (sur devis) et y connecter L’Addition.</li>
-        <li>Recopier les identifiants Chift dans « Réglages techniques » plus bas, puis activer la fermeture automatique.</li>
-      </ol>`}
+      <div class="status-card__cta">${linked
+        ? `<a class="btn btn--sm btn--ghost" href="/admin/liaison">${icon('bolt', 16)}Revoir le guide</a>${cfg.enabled ? '' : '<span class="tiny">Allumez « Fermeture automatique » ci-dessous pour que le site ferme les heures pleines.</span>'}`
+        : `<a class="btn btn--gold" href="/admin/liaison">${icon('bolt', 18)}Suivre le guide pas à pas</a><span class="tiny">Expliqué simplement, étape par étape. Le site vérifie lui-même chaque branchement.</span>`}</div>
     </section>
     <form class="card stack" id="caisse-form">
       <header class="card__head"><h2>Fermeture automatique</h2><p>Un créneau du site se ferme dès que la caisse atteint un de ces seuils.</p></header>
@@ -394,7 +696,7 @@ function caisse() {
       <ol class="steps">
         <li><strong>Offre Premium L’Addition.</strong> Les intégrations partenaires en dépendent.</li>
         <li><strong>Demande d’accès.</strong> Dans l’espace reporting L’Addition, rubrique « Activation partenaires », ou auprès de votre conseiller, demandez l’envoi des réservations vers votre site (ou passez par un intégrateur déjà connecté).</li>
-        <li><strong>Jeton du site.</strong> Un jeton secret est enregistré côté site (variable <code>CAISSE_API_TOKEN</code>) et transmis uniquement à L’Addition ou à l’intégrateur. ${c.tokenConfigured ? '<span class="badge badge--ok">Jeton enregistré</span>' : '<span class="badge badge--wait">Pas encore de jeton</span>'}</li>
+        <li><strong>Code secret du site.</strong> Il se crée en un clic dans « Relier la caisse » (chemin B) et n’est transmis qu’à L’Addition ou à l’intégrateur. ${c.tokenConfigured ? '<span class="badge badge--ok">Code créé</span>' : '<span class="badge badge--wait">Pas encore de code</span>'}</li>
         <li><strong>Envoi des créneaux.</strong> À chaque changement (ou toutes les 5 minutes), la caisse envoie la journée concernée.</li>
       </ol>
       <div class="code"><p><b>PUT</b> ${esc(endpoint)}<br><b>Authorization:</b> Bearer &lt;jeton&gt;<br><b>Content-Type:</b> application/json</p><pre>${esc(example)}</pre></div>
@@ -587,7 +889,7 @@ function compte() {
 // ---------- Rendu ----------
 
 function sectionHtml() {
-  return { '': dashboard, cuisine, clients, creneaux, caisse, carte, contenu, carrousel, exposition, compte }[data.section]();
+  return { '': dashboard, cuisine, clients, creneaux, liaison, caisse, carte, contenu, carrousel, exposition, compte }[data.section]();
 }
 
 function layout() {
@@ -741,6 +1043,42 @@ export function mount(root) {
       $('#product-form [name=name]', root)?.focus();
       return;
     }
+    const copy = t.closest('[data-copy]');
+    if (copy) {
+      const area = root.querySelector('#' + copy.dataset.copy);
+      let ok = false;
+      try { await navigator.clipboard.writeText(area.value); ok = true; } catch { area.select(); ok = document.execCommand?.('copy'); }
+      toast(ok ? 'Message copié. Colle-le dans ton e-mail (appui long → Coller, ou Ctrl + V).' : 'Sélectionne le texte et copie-le à la main.', ok ? undefined : 'error');
+      return;
+    }
+    const guidePath = t.closest('[data-guide-path]');
+    if (guidePath) {
+      const g = data.caisse?.guide || { done: [] };
+      return run(guidePath, async () => {
+        await api('/api/admin/caisse/guide', { method: 'PATCH', body: { path: guidePath.dataset.guidePath, done: g.done || [] } });
+        window.scrollTo(0, 0);
+      });
+    }
+    if (t.closest('[data-guide-refresh]')) {
+      return run(t.closest('[data-guide-refresh]'), async () => {}, 'Vérifié.');
+    }
+    if (t.closest('[data-guide-off]')) {
+      if (!(await ask({ title: 'Éteindre la fermeture automatique ?', message: 'Le site ne fermera plus les heures pleines dans la caisse. Tu pourras la rallumer ici.', confirmLabel: 'Éteindre', danger: true }))) return;
+      return run(t.closest('[data-guide-off]'), () => api('/api/admin/caisse', { method: 'PATCH', body: { ...data.caisse.config, enabled: false } }), 'Fermeture automatique éteinte.');
+    }
+    const tokenBtn = t.closest('[data-caisse-token]');
+    if (tokenBtn) {
+      if (data.caisse?.tokenCreatedAt && !(await ask({ title: 'Créer un nouveau code ?', message: 'L’ancien code arrêtera de marcher tout de suite. Il faudra donner le nouveau à L’Addition.', confirmLabel: 'Créer un nouveau code', danger: true }))) return;
+      return busy(tokenBtn, async () => {
+        try {
+          const { token } = await api('/api/admin/caisse/token', { method: 'POST' });
+          let copied = false;
+          try { await navigator.clipboard.writeText(token); copied = true; } catch { /* copie manuelle */ }
+          await ask({ title: 'Ton code secret', message: `Note-le dans un endroit sûr : il ne s’affichera plus jamais.${copied ? ' Il est aussi copié : tu peux le coller.' : ''} Donne-le à L’Addition au téléphone ou dans un e-mail à part.`, highlight: token, confirmLabel: 'C’est noté', hideCancel: true });
+        } catch (e) { toast(e.message, 'error'); }
+        await refresh();
+      });
+    }
     const sound = t.closest('[data-sound]');
     if (sound) {
       const on = !soundOn();
@@ -787,7 +1125,7 @@ export function mount(root) {
             const r = await api('/api/admin/chift/sync', { method: 'POST' });
             toast(`Synchronisation faite : ${r.orders} ticket(s) du jour sur ${r.slots} créneau(x).`);
           }
-        } catch (e) { toast(e.message, 'error'); }
+        } catch (e) { if (data.section !== 'liaison') toast(e.message, 'error'); }
         await refresh();
       });
     }
@@ -871,6 +1209,14 @@ export function mount(root) {
       const labels = { requireValidation: on ? 'Validation manuelle activée.' : 'Les nouveaux comptes seront validés automatiquement.' };
       return run(null, () => api('/api/admin/services', { method: 'PATCH', body: { [t.dataset.service]: on } }), labels[t.dataset.service] || (on ? 'Service ouvert sur le site.' : 'Service fermé sur le site.'));
     }
+    if (t.matches('[data-guide-done]')) {
+      const g = data.caisse.guide;
+      const id = t.dataset.guideDone;
+      const done = t.checked ? [...new Set([...(g.done || []), id])] : (g.done || []).filter((x) => x !== id);
+      return run(null, async () => {
+        await api('/api/admin/caisse/guide', { method: 'PATCH', body: { path: g.path, done } });
+      }, t.checked ? 'Bravo, étape suivante !' : 'Étape décochée.');
+    }
     if (t.matches('[data-soldout]')) {
       const on = t.checked;
       const name = data.products.find((x) => x.id === t.dataset.soldout)?.name || 'Produit';
@@ -915,6 +1261,19 @@ export function mount(root) {
     }
     if (form.id === 'block-form') {
       return run(button, () => api('/api/admin/blocks', { method: 'POST', body: { date: fd.get('date'), time: fd.get('time') || null, kind: fd.get('kind'), reason: fd.get('reason') } }), 'Fermeture enregistrée.');
+    }
+    if (form.matches('[data-guide-chift]')) {
+      const c = data.chift.config;
+      const body = { enabled: c.enabled, accountId: c.accountId, clientId: c.clientId, consumerId: c.consumerId, locationId: c.locationId };
+      for (const [k, v] of fd) body[k] = String(v).trim();
+      return run(button, () => api('/api/admin/chift', { method: 'PATCH', body }), 'Enregistré.');
+    }
+    if (form.matches('[data-guide-activate]')) {
+      const g = data.caisse.guide;
+      return run(button, async () => {
+        if (g.path === 'chift') await api('/api/admin/chift', { method: 'PATCH', body: { ...data.chift.config, enabled: true } });
+        await api('/api/admin/caisse', { method: 'PATCH', body: { ...data.caisse.config, enabled: true, reservationThreshold: Number(fd.get('reservationThreshold')), coversThreshold: Number(fd.get('coversThreshold') || 0) } });
+      }, 'Fermeture automatique allumée.');
     }
     if (form.id === 'chift-form') {
       return run(button, () => api('/api/admin/chift', { method: 'PATCH', body: {

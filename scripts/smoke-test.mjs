@@ -340,6 +340,38 @@ check('créneau rouvert sous le seuil', r.data.slots.find((x) => x.time === CT)?
 await caisse('/api/caisse/v1/creneaux', { method: 'PUT', headers: auth, body: JSON.stringify({ date: DATE, slots: [] }) });
 await admin('/api/admin/caisse', { method: 'PATCH', body: { enabled: false, reservationThreshold: 4, coversThreshold: 0, blockReservations: true, blockPickup: true } });
 
+// Code secret de la caisse créé depuis l'admin (guide « Relier la caisse », chemin B)
+{
+  const read = (token) => caisse('/api/caisse/v1/creneaux?date=' + DATE, { headers: { authorization: 'Bearer ' + token } });
+  r = await customer('/api/admin/caisse/token', { method: 'POST' });
+  check('code secret : réservé à l\'admin', r.status === 403);
+  r = await admin('/api/admin/caisse/token', { method: 'POST' });
+  const first = r.data.token;
+  check('code secret créé depuis l\'admin', r.status === 201 && /^pr29_[\w-]{30,}$/.test(first || ''));
+  check('code secret accepté par l\'API caisse', (await read(first)).status === 200);
+  r = await admin('/api/admin/caisse');
+  check('code secret jamais réaffiché', r.data.tokenConfigured === true && r.data.tokenHint === first.slice(-4) && !JSON.stringify(r.data).includes(first) && r.data.endpoint.endsWith('/api/caisse/v1/creneaux'));
+  r = await admin('/api/admin/caisse/token', { method: 'POST' });
+  const second = r.data.token;
+  check('nouveau code : l\'ancien est refusé', (await read(first)).status === 401 && (await read(second)).status === 200);
+  check('le code de l\'hébergeur reste valable', (await read(CAISSE_TOKEN)).status === 200);
+  await admin('/api/admin/caisse/token', { method: 'DELETE' });
+  check('code supprimé → refusé', (await read(second)).status === 401);
+}
+
+// Progression du guide « Relier la caisse »
+r = await admin('/api/admin/caisse/guide', { method: 'PATCH', body: { path: 'chift', done: ['premium', 'chift-compte', 'premium'] } });
+check('guide : progression enregistrée', r.status === 200 && r.data.guide.path === 'chift' && r.data.guide.done.length === 2);
+r = await admin('/api/admin/caisse');
+check('guide : progression relue', r.data.guide?.path === 'chift' && r.data.guide.done.includes('chift-compte'));
+r = await admin('/api/admin/caisse/guide', { method: 'PATCH', body: { path: 'autre', done: [] } });
+check('guide : chemin inconnu → 400', r.status === 400);
+r = await admin('/api/admin/caisse/guide', { method: 'PATCH', body: { path: '', done: ['<script>'] } });
+check('guide : étape invalide → 400', r.status === 400);
+r = await customer('/api/admin/caisse/guide', { method: 'PATCH', body: { path: '', done: [] } });
+check('guide : réservé à l\'admin', r.status === 403);
+await admin('/api/admin/caisse/guide', { method: 'PATCH', body: { path: '', done: [] } });
+
 // Compte client : profil, mot de passe, annulations
 r = await customer('/api/me', { method: 'PATCH', body: { name: 'Client Modifié', phone: '07 00 00 00 01' } });
 check('profil modifié', r.status === 200 && r.data.user.phone === '07 00 00 00 01');

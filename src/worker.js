@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS = {
   reservationsEnabled: true, reservationsMessage: '',
 };
 const DEFAULT_CAISSE = { enabled: false, reservationThreshold: 4, coversThreshold: 0, blockReservations: true, blockPickup: true };
+const DEFAULT_GUIDE = { path: '', done: [] };
 const BLOCK_KINDS = ['all', 'reservation', 'pickup'];
 const MAX_GUESTS = 18;
 const ACTIVE_ORDER_STATUSES = ['TO_PREPARE', 'PREPARING', 'READY'];
@@ -884,10 +885,35 @@ async function handleApi(request, env, url) {
     }
     return json({
       config: await getConfig(env, 'caisse', DEFAULT_CAISSE),
-      tokenConfigured: Boolean(env.CAISSE_API_TOKEN),
+      ...(await caisseTokenState(env).then((t) => ({ tokenConfigured: t.fromEnv || Boolean(t.hash), tokenFromEnv: t.fromEnv, tokenCreatedAt: t.createdAt, tokenHint: t.hint }))),
+      endpoint: `${url.origin}/api/caisse/v1/creneaux`,
       lastSync: await getConfig(env, 'caisse_sync', {}).then((v) => (v.at ? v : null)),
+      guide: await getConfig(env, 'caisse_guide', DEFAULT_GUIDE),
       days,
     });
+  }
+
+  // Code secret à donner à L'Addition (ou à son intégrateur) : affiché une seule fois.
+  if (method === 'POST' && path === '/api/admin/caisse/token') {
+    const token = `pr29_${randomToken(24)}`;
+    const createdAt = new Date().toISOString();
+    await setConfig(env, 'caisse_token', { hash: await sha256Hex(token), createdAt, hint: token.slice(-4) });
+    return json({ token, createdAt }, 201);
+  }
+  if (method === 'DELETE' && path === '/api/admin/caisse/token') {
+    await setConfig(env, 'caisse_token', {});
+    return json({ ok: true });
+  }
+
+  // Progression du guide « Relier la caisse » (chemin choisi, étapes faites).
+  if (method === 'PATCH' && path === '/api/admin/caisse/guide') {
+    const body = await readJson(request);
+    if (!['', 'chift', 'direct'].includes(body.path ?? '')) throw new HttpError(400, 'Chemin inconnu.');
+    const done = Array.isArray(body.done) ? [...new Set(body.done)] : [];
+    if (done.length > 40 || done.some((x) => typeof x !== 'string' || !/^[a-z0-9-]{1,40}$/.test(x))) throw new HttpError(400, 'Étapes invalides.');
+    const guide = { path: body.path ?? '', done };
+    await setConfig(env, 'caisse_guide', guide);
+    return json({ guide });
   }
 
   if (method === 'PATCH' && path === '/api/admin/caisse') {
@@ -935,8 +961,12 @@ async function handleApi(request, env, url) {
     if (config.enabled && (!config.accountId || !config.clientId || !config.consumerId || !(env.CHIFT_CLIENT_SECRET || secrets.clientSecret))) {
       throw new HttpError(400, 'Pour activer la synchronisation, renseignez Account ID, Client ID, Client Secret et Consumer ID.');
     }
+    const before = await getConfig(env, 'chift', DEFAULT_CHIFT);
+    const changed = body.clearSecrets === true || (typeof body.clientSecret === 'string' && body.clientSecret.trim())
+      || ['accountId', 'clientId', 'consumerId', 'locationId'].some((k) => before[k] !== config[k]);
     await setConfig(env, 'chift', config);
     await setConfig(env, 'chift_secret', secrets);
+    if (changed) await setConfig(env, 'chift_status', {}); // nouveaux codes : l'ancien test ne vaut plus
     chiftTokenCache = null;
     return json({ config });
   }
@@ -1220,21 +1250,28 @@ async function chiftFetch(env, cfg, path, params = {}) {
   const { clientSecret } = await chiftSecrets(env);
   if (!cfg.accountId || !cfg.clientId || !clientSecret || !cfg.consumerId) throw new HttpError(400, 'Renseignez Account ID, Client ID, Client Secret et Consumer ID.');
   const now = Math.floor(Date.now() / 1000);
-  const cacheKey = `${cfg.accountId}:${cfg.clientId}`;
+  const base = env.CHIFT_API_URL || CHIFT_API;
+  const cacheKey = `${base}:${cfg.accountId}:${cfg.clientId}`;
+  const call = async (target, init) => {
+    try { return await fetch(target, init); } catch { throw new HttpError(502, 'Impossible de joindre Chift pour le moment. Réessayez dans quelques minutes.'); }
+  };
   for (let attempt = 0; attempt < 2; attempt++) {
     if (!chiftTokenCache || chiftTokenCache.key !== cacheKey || chiftTokenCache.expiresOn - 60 < now || attempt === 1) {
-      const res = await fetch(`${CHIFT_API}/token`, {
+      const res = await call(`${base}/token`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ clientId: cfg.clientId, clientSecret, accountId: cfg.accountId }),
       });
-      if (!res.ok) throw new HttpError(502, res.status === 401 ? 'Chift refuse les identifiants (clé API, secret ou compte).' : `Chift indisponible (authentification, code ${res.status}).`);
+      if (!res.ok) throw new HttpError(502, [400, 401, 403].includes(res.status) ? 'Chift refuse les codes : vérifiez Account ID, Client ID et Client Secret (le secret ne s’affiche qu’une fois chez Chift ; au besoin, créez une nouvelle clé).' : `Chift ne répond pas correctement (code ${res.status}). Réessayez plus tard.`);
       const token = await res.json();
       chiftTokenCache = { key: cacheKey, token: token.access_token, expiresOn: token.expires_on || now + (token.expires_in || 1800) };
     }
     const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== undefined && v !== null));
-    const res = await fetch(`${CHIFT_API}/consumers/${encodeURIComponent(cfg.consumerId)}${path}${query.size ? '?' + query : ''}`, { headers: { authorization: `Bearer ${chiftTokenCache.token}` } });
+    const res = await call(`${base}/consumers/${encodeURIComponent(cfg.consumerId)}${path}${query.size ? '?' + query : ''}`, { headers: { authorization: `Bearer ${chiftTokenCache.token}` } });
     if (res.status === 401 && attempt === 0) continue;
-    if (!res.ok) throw new HttpError(502, `Chift a répondu ${res.status} sur ${path}.`);
+    if (res.status === 404) throw new HttpError(502, 'Chift ne trouve pas le restaurant : vérifiez le Consumer ID.');
+    if (res.status === 403) throw new HttpError(502, 'Chift refuse l’accès à ce restaurant : la clé API ne le couvre pas.');
+    if ([400, 409, 422, 424].includes(res.status)) throw new HttpError(502, 'Le restaurant existe chez Chift, mais la caisse L’Addition n’y est pas encore branchée (étape « Connecter » chez Chift, puis « Vérifier la connexion » chez L’Addition).');
+    if (!res.ok) throw new HttpError(502, `Chift ne répond pas correctement (code ${res.status}). Réessayez plus tard.`);
     return res.json();
   }
   throw new HttpError(502, 'Chift : authentification impossible.');
@@ -1302,10 +1339,22 @@ async function handleChiftWebhook(request, env) {
 // La caisse ou son intégrateur transmet le remplissage de ses créneaux ; au-delà des seuils réglés
 // dans l'administration, le créneau correspondant est fermé sur le site.
 
+// Le code secret de la caisse vient soit de l'hébergeur (CAISSE_API_TOKEN), soit de l'admin
+// (« Créer le code secret ») : seule son empreinte est gardée en base.
+async function caisseTokenState(env) {
+  const stored = await getConfig(env, 'caisse_token', {});
+  return { fromEnv: Boolean(env.CAISSE_API_TOKEN), hash: stored.hash || '', createdAt: stored.createdAt || null, hint: stored.hint || '' };
+}
+
 async function handleCaisse(request, env, url) {
-  if (!env.CAISSE_API_TOKEN) throw new HttpError(503, 'Connecteur caisse non configuré.');
+  const token = await caisseTokenState(env);
+  if (!token.fromEnv && !token.hash) throw new HttpError(503, 'Connecteur caisse non configuré.');
   const auth = request.headers.get('authorization') || '';
-  if (!auth.startsWith('Bearer ') || !(await sameSecret(auth.slice(7), env.CAISSE_API_TOKEN))) throw new HttpError(401, 'Jeton caisse invalide.');
+  const presented = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  const valid = Boolean(presented) && (
+    (token.fromEnv && (await sameSecret(presented, env.CAISSE_API_TOKEN)))
+    || (token.hash && (await sameSecret(await sha256Hex(presented), token.hash))));
+  if (!valid) throw new HttpError(401, 'Jeton caisse invalide.');
   const method = request.method;
   const path = url.pathname;
   const today = parisNow().date;
@@ -1338,7 +1387,7 @@ async function handleCaisse(request, env, url) {
       env.DB.prepare('DELETE FROM caisse_load WHERE date = ?').bind(date),
       ...[...totals].map(([time, t]) => env.DB.prepare('INSERT INTO caisse_load (date, time, reservations, covers) VALUES (?, ?, ?, ?)').bind(date, time, t.reservations, t.covers)),
     ]);
-    await setConfig(env, 'caisse_sync', { at: new Date().toISOString(), date, slots: totals.size });
+    await setConfig(env, 'caisse_sync', { at: new Date().toISOString(), date, slots: totals.size, source: 'caisse' });
     return json({ ok: true, date, slots: totals.size });
   }
 
