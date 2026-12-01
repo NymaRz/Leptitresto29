@@ -6,6 +6,7 @@
 import { createClient } from '@libsql/client/web';
 import worker from '../worker.js';
 import { d1FromLibsql } from './libsql-d1.js';
+import { staticAssets } from './cf-static.js';
 
 // Photo absente de KV (déposée sur l'ancien site pendant la bascule) : reprise une fois depuis
 // MEDIA_FALLBACK_ORIGIN, puis gardée dans KV.
@@ -39,6 +40,9 @@ function environment(env) {
     ...env,
     DB: d1FromLibsql(createClient({ url: env.TURSO_DATABASE_URL, authToken: env.TURSO_AUTH_TOKEN })),
     MEDIA: mediaWithFallback(env.MEDIA, env.MEDIA_FALLBACK_ORIGIN),
+    // Fichiers du site embarqués dans le Worker (pas de liaison « assets » : leur envoi passe par un jeton
+    // temporaire que l'environnement de déploiement ne laisse pas passer).
+    ASSETS: env.ASSETS || staticAssets,
   };
 }
 

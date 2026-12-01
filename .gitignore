@@ -1,3 +1,6 @@
 node_modules/
 .wrangler/
 .dev.vars
+
+# Généré au déploiement Cloudflare (scripts/build-static.mjs)
+src/platform/static-manifest.js

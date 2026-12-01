@@ -1,21 +1,18 @@
 {
-  // Version Cloudflare en production : Worker + fichiers du site + photos dans KV, base Turso (partagée
-  // avec la version Netlify). Déploiement : « npx wrangler deploy -c wrangler.turso.jsonc ».
+  // Version Cloudflare en production : un seul Worker sert le site (fichiers de public/ embarqués par
+  // scripts/build-static.mjs) et l'API ; base Turso (partagée avec la version Netlify) ; photos dans KV.
+  // Déploiement : « npm run deploy:cloudflare ».
   // Secret à définir une fois : « npx wrangler secret put TURSO_AUTH_TOKEN -c wrangler.turso.jsonc ».
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "leptitresto29",
   "main": "src/platform/cloudflare-turso.js",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
-  "assets": {
-    "directory": "./public",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/media/*"]
-  },
+  "preview_urls": false,
+  "build": { "command": "node scripts/build-static.mjs" },
   // Identifiant affiché par « npx wrangler kv namespace create MEDIA -c wrangler.turso.jsonc ».
   "kv_namespaces": [
-    { "binding": "MEDIA", "id": "00000000000000000000000000000000" }
+    { "binding": "MEDIA", "id": "91b830ed74d948908a9385d645a9a79c" }
   ],
   "vars": {
     "TURSO_DATABASE_URL": "libsql://leptitresto29-nymarz.aws-us-east-2.turso.io",
