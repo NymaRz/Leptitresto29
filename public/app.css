@@ -756,7 +756,7 @@ details.doc[open] > summary h2::after { content: " −"; }
 /* ---------- 24. Dépôt de photos (administrateur) ---------- */
 .photo-only { display: none !important; }
 .photo-edit .photo-only { display: grid !important; }
-.photo-slot { position: relative; }
+:where(.photo-slot) { position: relative; } /* sans priorité : une photo déjà positionnée garde sa place */
 .photo-tools { display: none; }
 .photo-edit .photo-slot { outline: 2px dashed rgba(232, 189, 74, .95); outline-offset: -2px; }
 .photo-edit .photo-tools { position: absolute; z-index: 5; left: 8px; right: 8px; bottom: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; pointer-events: none; }

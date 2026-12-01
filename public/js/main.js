@@ -84,8 +84,7 @@ function footer() {
       <div class="wrap footer__call">
         <p class="footer__claim">Une faim de burger&nbsp;? <em>On s’en occupe.</em></p>
         <div class="footer__ctas">${s.clickCollect.enabled ? `<a class="btn btn--ink btn--lg" href="/#commander">${icon('bag')}Commander</a>`
-          : s.reservations.enabled ? `<a class="btn btn--ink btn--lg" href="/#reserver">${icon('calendar')}Réserver une table</a>`
-          : `<a class="btn btn--ink btn--lg" href="tel:${esc((c.phone || '').replace(/[^\d+]/g, ''))}">${icon('phone')}Appeler le resto</a>`}</div>
+          : s.reservations.enabled ? `<a class="btn btn--ink btn--lg" href="/#reserver">${icon('calendar')}Réserver une table</a>` : ''}</div>
       </div>
       <p class="footer__sign" aria-hidden="true">${esc(c.restaurantName)}</p>
     </div>

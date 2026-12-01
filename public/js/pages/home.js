@@ -131,10 +131,11 @@ function gate(kind) {
   return `<div class="gate gate--ok">${icon('check')}<p>Bonjour ${esc(u.name)}, votre compte est vérifié : les créneaux sont prêts.</p></div>`;
 }
 
-function closedCard(id, iconName, kicker, title, message) {
-  // Le message vient de l'admin : on ajoute le point final s'il a été oublié.
-  const text = String(message).trim().replace(/([^.!?…])$/, '$1.');
-  return `<section class="section" id="${id}"><div class="wrap"><div class="closed" data-reveal>
+const sentence = (m) => String(m).trim().replace(/([^.!?…])$/, '$1.'); // message de l'admin : point final ajouté si oublié
+
+function closedCard(id, iconName, kicker, title, message, alsoId = '') {
+  const text = sentence(message);
+  return `<section class="section" id="${id}">${alsoId ? `<span id="${alsoId}"></span>` : ''}<div class="wrap"><div class="closed" data-reveal>
     <span class="closed__icon">${icon(iconName, 26)}</span>
     <div><p class="kicker">${esc(kicker)}</p><h2 class="title">${esc(title)}</h2><p>${esc(text)} Vous pouvez toujours <a href="${telHref()}">nous appeler</a>.</p></div>
   </div></div></section>`;
@@ -204,7 +205,7 @@ function weeklyStub() {
   const cc = state.services.clickCollect.enabled;
   return `<div class="weekly">
     <div class="weekly__price"><small>Burger de la semaine</small><strong>${money(p.priceCents)}</strong></div>
-    ${cc ? (p.soldOut ? '<span class="stamp stamp--light">Épuisé aujourd’hui</span>' : `<button type="button" class="btn btn--gold btn--sm" data-add-weekly>${icon('plus', 16)}Je le commande</button>`) : '<a class="btn btn--gold btn--sm" href="#carte">Voir la carte</a>'}
+    ${cc ? (p.soldOut ? '<span class="stamp stamp--light">Épuisé aujourd’hui</span>' : `<button type="button" class="btn btn--gold btn--sm" data-add-weekly>${icon('plus', 16)}Je le commande</button>`) : ''}
   </div>`;
 }
 
@@ -488,6 +489,16 @@ function confirmation({ title, lines, total, when, note, link, linkLabel, again,
   </div>`;
 }
 
+// Commandes et réservations fermées toutes les deux : un seul encadré au lieu de deux.
+function services() {
+  const cc = state.services.clickCollect;
+  const r = state.services.reservations;
+  if (cc.enabled || r.enabled) return commander() + reserver();
+  const messages = [...new Set([cc.message, r.message].filter((m) => m && m.trim()).map(sentence))];
+  return closedCard('commander', 'bag', 'Click & collect et réservations', 'Commandes et réservations en pause.',
+    messages.join(' ') || 'Les commandes à emporter et les réservations en ligne sont momentanément fermées.', 'reserver');
+}
+
 function commander() {
   const cc = state.services.clickCollect;
   if (!cc.enabled) return closedCard('commander', 'bag', 'Click & collect', 'Le click & collect fait une pause.', cc.message || 'Les commandes à emporter en ligne sont momentanément fermées.');
@@ -752,7 +763,7 @@ function resto() {
 
 export function render() {
   restoreBasket();
-  return closureBar() + hero() + bands() + carte() + commander() + reserver() + expoTeaser() + resto();
+  return closureBar() + hero() + bands() + carte() + services() + expoTeaser() + resto();
 }
 
 function showSlide(index) {
