@@ -39,15 +39,17 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
   - annulation en ligne d'une réservation, ou d'une commande pas encore en préparation ;
   - modification du nom, du téléphone et du mot de passe ; suppression du compte.
   - Mot de passe oublié : le restaurant génère un mot de passe provisoire depuis l'admin et le communique par téléphone.
-- **Back-office** (`/admin`) :
-  - tableau de bord jour / semaine / mois avec suivi des statuts, mis à jour automatiquement toutes les 30 secondes (nouvelles commandes, réservations et inscriptions signalées) ;
+- **Back-office** (`/admin`), pensé pour être compris sans mode d'emploi :
+  - menu regroupé en trois parties (**Au quotidien** : Aujourd'hui, Cuisine en direct, Clients ; **Le site** : La carte, Burger de la semaine, Exposition, Textes du site ; **Réglages** : Horaires & services, Caisse L'Addition, Mon compte), en tiroir sur téléphone ;
+  - écran **Aujourd'hui** qui commence par « ce qu'il y a à faire » (clients à valider, commandes à préparer ou prêtes, prochaine table avec bouton d'appel), puis le suivi jour / semaine / mois, mis à jour automatiquement toutes les 30 secondes (nouvelles commandes, réservations et inscriptions signalées) ;
+  - boutons avec du texte (« Valider », « Bloquer », « Mot de passe provisoire », « Passer à l'exposition »…), un seul sélecteur de statut coloré par ligne ;
   - **Cuisine en direct** : les commandes du jour en trois colonnes (à préparer, en préparation, prêtes), mises à jour toutes les 15 secondes ; un bouton fait avancer chaque commande (le client le voit aussitôt), commandes en retard signalées en rouge, **ticket imprimable** (format caisse 72 mm), **signal sonore** et notification à chaque nouvelle commande, total du jour ;
   - **épuisés aujourd'hui** : un geste depuis la Cuisine ou la Carte, remise à zéro automatique le lendemain ;
-  - clients : validation, mot de passe provisoire, suppression ;
+  - clients : liste « À valider » séparée des clients validés, recherche, blocage, mot de passe provisoire, suppression ;
   - services et créneaux : **interrupteurs click & collect et réservations en ligne** avec message affiché quand un service est fermé, horaires, capacités, délai de préparation, jours d'ouverture ;
   - **fermetures exceptionnelles** d'une journée ou d'un créneau ;
-  - **caisse L'Addition** (connexion via Chift, ou envoi direct) ;
-  - carte (avec photo par produit), contenu, carrousel, **exposition** ;
+  - **caisse L'Addition** : état en clair et étapes à suivre, réglages techniques (Chift, envoi direct) rangés à part ;
+  - carte avec recherche, ajout replié et photo par produit ; textes du site ; burger de la semaine (photo déposée, nom, passage à l'exposition) ; **exposition** ;
   - **Mon compte** : changement du mot de passe administrateur.
 - **Exposition** (`/exposition`) : galerie des burgers de la semaine passés, avec agrandissement, flèches, clavier, balayage sur mobile et partage. Un burger du carrousel y passe d'un clic (« Exposer »).
 - **Photos par glisser-déposer** : connecté en administrateur, le bouton « Modifier les photos » du site permet de déposer une image directement sur un burger du carrousel, un produit de la carte, une photo du resto ou de l'exposition. Sur téléphone, un bouton ouvre la galerie ou l'appareil photo. Les photos lourdes sont réduites avant l'envoi (2000 px maximum).

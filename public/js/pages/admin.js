@@ -6,21 +6,28 @@ import { state, loadPublic } from '../store.js';
 import { shrinkImage } from '../photo-edit.js';
 
 const SECTIONS = [
-  { id: '', label: 'Tableau de bord', icon: 'home' },
-  { id: 'cuisine', label: 'Cuisine en direct', icon: 'flame' },
-  { id: 'clients', label: 'Clients', icon: 'users' },
-  { id: 'creneaux', label: 'Services & créneaux', icon: 'sliders' },
-  { id: 'caisse', label: 'Caisse L’Addition', icon: 'plug' },
-  { id: 'carte', label: 'Carte', icon: 'burger' },
-  { id: 'contenu', label: 'Contenu du site', icon: 'text' },
-  { id: 'carrousel', label: 'Carrousel', icon: 'image' },
-  { id: 'exposition', label: 'Exposition', icon: 'star' },
-  { id: 'compte', label: 'Mon compte', icon: 'lock' },
+  { group: 'Au quotidien', items: [
+    { id: '', label: 'Aujourd’hui', icon: 'home' },
+    { id: 'cuisine', label: 'Cuisine en direct', icon: 'flame' },
+    { id: 'clients', label: 'Clients', icon: 'users' },
+  ] },
+  { group: 'Le site', items: [
+    { id: 'carte', label: 'La carte', icon: 'burger' },
+    { id: 'carrousel', label: 'Burger de la semaine', icon: 'image' },
+    { id: 'exposition', label: 'Exposition', icon: 'star' },
+    { id: 'contenu', label: 'Textes du site', icon: 'text' },
+  ] },
+  { group: 'Réglages', items: [
+    { id: 'creneaux', label: 'Horaires & services', icon: 'sliders' },
+    { id: 'caisse', label: 'Caisse L’Addition', icon: 'plug' },
+    { id: 'compte', label: 'Mon compte', icon: 'lock' },
+  ] },
 ];
+const ALL_SECTIONS = SECTIONS.flatMap((g) => g.items);
 const CATEGORY_LABELS = { BURGER: 'Burgers, plats & formules', ACCOMPAGNEMENT: 'Accompagnements & p’tits plus', BOISSON: 'Boissons', DESSERT: 'Desserts' };
-const BLOCK_LABELS = { all: 'Réservations et click & collect', reservation: 'Réservations seulement', pickup: 'Click & collect seulement' };
+const BLOCK_LABELS = { all: 'Tables et à emporter', reservation: 'Tables seulement', pickup: 'À emporter seulement' };
 
-const data = { section: '', period: 'day', date: parisNow().date, overview: null, kitchen: null, products: [], blocks: [], caisse: null, editing: null, exhibits: [], chift: null, chiftLocations: [] };
+const data = { section: '', addingProduct: false, period: 'day', date: parisNow().date, overview: null, kitchen: null, products: [], blocks: [], caisse: null, editing: null, exhibits: [], chift: null, chiftLocations: [] };
 
 // ---------- Alertes de la cuisine (son et notification) ----------
 
@@ -57,7 +64,7 @@ const isAdmin = () => state.user?.role === 'admin';
 
 export async function load(path) {
   data.section = path.split('/')[2] || '';
-  if (!SECTIONS.some((s) => s.id === data.section)) data.section = '';
+  if (!ALL_SECTIONS.some((s) => s.id === data.section)) data.section = '';
   if (!isAdmin()) return;
   const tasks = [api(`/api/admin/overview?period=${data.period}&date=${data.date}`).then((r) => { data.overview = r; })];
   if (data.section === 'carte' || data.section === 'cuisine') tasks.push(api('/api/admin/products').then((r) => { data.products = r.products; }));
@@ -83,32 +90,68 @@ function serviceSwitch(key, title, on, detailOn, detailOff) {
   </label>`;
 }
 
-function statusSelect(kind, record) {
-  if (['COLLECTED', 'CANCELLED', 'COMPLETED'].includes(record.status)) return '';
+const FINAL = ['COLLECTED', 'CANCELLED', 'COMPLETED'];
+function statusControl(kind, record) {
+  if (FINAL.includes(record.status)) return statusBadge(record.status);
   const options = kind === 'orders' ? ['TO_PREPARE', 'PREPARING', 'READY', 'COLLECTED', 'CANCELLED'] : ['PENDING', 'CONFIRMED', 'COMPLETED', 'CANCELLED'];
-  return `<select class="select select--sm" data-status-kind="${kind}" data-status-id="${record.id}" aria-label="Changer le statut">
+  const tone = STATUS[record.status]?.[1] || 'wait';
+  return `<select class="select select--sm select--status tone-${tone}" data-status-kind="${kind}" data-status-id="${record.id}" aria-label="Statut">
     ${options.map((v) => `<option value="${v}" ${record.status === v ? 'selected' : ''}>${esc(STATUS[v][0])}</option>`).join('')}
   </select>`;
 }
 
 const pendingCount = () => (data.overview?.customers || []).filter((c) => !c.verified).length;
+const telOf = (phone) => `tel:${String(phone || '').replace(/[^\d+]/g, '')}`;
 
-// ---------- Tableau de bord ----------
+// ---------- Aujourd'hui (tableau de bord) ----------
+
+function todoCard({ tone, iconName, title, text, href, cta }) {
+  return `<article class="todo__card todo__card--${tone}">${icon(iconName, 22)}
+    <strong>${esc(title)}</strong><p>${esc(text)}</p>
+    ${href ? `<a class="btn btn--sm ${tone === 'hot' ? 'btn--gold' : 'btn--ink'}" href="${href}">${esc(cta)}</a>` : ''}
+  </article>`;
+}
 
 function dashboard() {
   const o = data.overview;
   const settings = o.settings;
-  const titles = { day: 'La journée', week: 'La semaine', month: 'Le mois' };
+  const now = parisNow();
+  const isToday = data.period === 'day' && data.date === now.date;
   const lastDay = addDays(o.end, -1);
   const range = data.period === 'day' ? dateFull(o.start) : `Du ${dateShort(o.start)} au ${dateShort(lastDay)}`;
   const live = (list) => list.filter((x) => x.status !== 'CANCELLED');
   const covers = live(o.reservations).reduce((s, r) => s + r.guests, 0);
   const revenue = live(o.orders).reduce((s, x) => s + x.subtotalCents, 0);
   const when = (x) => `<div class="row__time">${esc(x.time.replace(':', 'h'))}${data.period === 'day' ? '' : `<small>${esc(DAY_SHORT[weekdayOf(x.date)])} ${Number(x.date.slice(8))}</small>`}</div>`;
-  return `${head('Gestion du restaurant', `${titles[data.period]} en un coup d’œil.`, 'Réservations sur place, retraits et services en ligne, au même endroit.')}
-    <section class="services-bar" aria-label="Services en ligne">
-      ${serviceSwitch('clickCollectEnabled', 'Click & collect', settings.clickCollectEnabled, 'Ouvert aux commandes sur le site', 'Fermé sur le site')}
-      ${serviceSwitch('reservationsEnabled', 'Réservations en ligne', settings.reservationsEnabled, 'Ouvertes sur le site', 'Fermées sur le site')}
+
+  // Ce qu'il y a à faire, en clair.
+  const todo = [];
+  const pending = pendingCount();
+  if (pending) todo.push({ tone: 'warn', iconName: 'users', title: `${pending} client${pending > 1 ? 's' : ''} à valider`, text: 'Vérifiez le nom et le téléphone, puis validez : sans cela, ils ne peuvent ni commander ni réserver.', href: '/admin/clients', cta: 'Valider les comptes' });
+  if (isToday) {
+    const toCook = o.orders.filter((x) => ['TO_PREPARE', 'PREPARING'].includes(x.status)).length;
+    const ready = o.orders.filter((x) => x.status === 'READY').length;
+    if (toCook) todo.push({ tone: 'hot', iconName: 'flame', title: `${toCook} commande${toCook > 1 ? 's' : ''} à préparer`, text: 'Lancez-les puis marquez-les prêtes : le client est prévenu sur son téléphone.', href: '/admin/cuisine', cta: 'Ouvrir la cuisine' });
+    if (ready) todo.push({ tone: 'ok', iconName: 'bag', title: `${ready} commande${ready > 1 ? 's' : ''} prête${ready > 1 ? 's' : ''}`, text: 'En attente du client. Marquez-la retirée quand il est passé.', href: '/admin/cuisine', cta: 'Voir la cuisine' });
+    const next = o.reservations.filter((r) => ['PENDING', 'CONFIRMED'].includes(r.status) && toMinutes(r.time) >= now.minutes).sort((a, b) => a.time.localeCompare(b.time))[0];
+    if (next) todo.push({ tone: 'info', iconName: 'calendar', title: `Prochaine table : ${next.time.replace(':', 'h')}`, text: `${next.name} · ${next.guests} personne${next.guests > 1 ? 's' : ''}${next.note ? ` · ${next.note}` : ''}`, href: telOf(next.phone), cta: 'Appeler' });
+  }
+  const todoHtml = `<section class="todo" aria-label="À faire">${todo.length ? todo.map(todoCard).join('') : todoCard({ tone: 'ok', iconName: 'check', title: 'Tout est à jour', text: isToday ? 'Rien à faire pour le moment.' : 'Choisissez « Journée » et la date d’aujourd’hui pour voir ce qu’il reste à faire.' })}</section>`;
+
+  const row = (x, kind) => `<li class="row${x.status === 'CANCELLED' ? ' is-off' : ''}" title="${esc(x.email)}">
+    ${when(x)}
+    <div class="row__body"><strong>${esc(x.name)}</strong>
+      <span>${kind === 'orders' ? `Total ${money(x.subtotalCents)}` : `${x.guests} personne${x.guests > 1 ? 's' : ''}`} · <a href="${telOf(x.phone)}">${esc(x.phone)}</a></span>
+      ${kind === 'orders' ? `<p class="row__items">${x.items.map((i) => `${i.quantity} × ${esc(i.productName)}`).join('<br>')}</p>` : ''}
+      ${x.note ? `<p class="row__note">« ${esc(x.note)} »</p>` : ''}</div>
+    <div class="row__side">${statusControl(kind, x)}</div>
+  </li>`;
+
+  return `${head(isToday ? dateFull(now.date) : 'Suivi', isToday ? 'Aujourd’hui.' : `${{ day: 'La journée', week: 'La semaine', month: 'Le mois' }[data.period]}.`, '')}
+    ${todoHtml}
+    <section class="services-bar" aria-label="Services sur le site">
+      ${serviceSwitch('clickCollectEnabled', 'Click & collect', settings.clickCollectEnabled, 'Ouvert : les clients peuvent commander', 'Fermé sur le site')}
+      ${serviceSwitch('reservationsEnabled', 'Réservations en ligne', settings.reservationsEnabled, 'Ouvertes : les clients peuvent réserver', 'Fermées sur le site')}
     </section>
     <div class="toolbar">
       <div class="segmented" role="group" aria-label="Période">${[['day', 'Journée'], ['week', 'Semaine'], ['month', 'Mois']].map(([v, l]) => `<button type="button" data-period="${v}" aria-pressed="${data.period === v}">${l}</button>`).join('')}</div>
@@ -116,27 +159,18 @@ function dashboard() {
       <label class="field field--inline"><span>Date</span><input type="date" id="admin-date" value="${esc(data.date)}"></label>
     </div>
     <section class="kpis">
-      <article><span>Réservations</span><strong>${live(o.reservations).length}</strong><small>${covers} couvert${covers > 1 ? 's' : ''}</small></article>
-      <article><span>Retraits</span><strong>${live(o.orders).length}</strong><small>${money(revenue)} de commandes</small></article>
-      <article><span>Clients à valider</span><strong>${pendingCount()}</strong><small>${pendingCount() ? '<a href="/admin/clients">Valider maintenant</a>' : 'Tout est à jour'}</small></article>
+      <article><span>Tables</span><strong>${live(o.reservations).length}</strong><small>${covers} couvert${covers > 1 ? 's' : ''}</small></article>
+      <article><span>Commandes</span><strong>${live(o.orders).length}</strong><small>${money(revenue)} au total</small></article>
+      <article><span>Clients à valider</span><strong>${pending}</strong><small>${pending ? '<a href="/admin/clients">Valider maintenant</a>' : 'Tout est à jour'}</small></article>
     </section>
     <div class="admin-cols">
       <section class="card">
-        <header class="card__head"><p class="eyebrow">Sur place</p><h2>Réservations</h2></header>
-        ${o.reservations.length ? `<ul class="rows">${o.reservations.map((r) => `<li class="row${r.status === 'CANCELLED' ? ' is-off' : ''}">
-          ${when(r)}
-          <div class="row__body"><strong>${esc(r.name)} · ${r.guests} pers.</strong><span><a href="tel:${esc(r.phone.replace(/[^\d+]/g, ''))}">${esc(r.phone)}</a> · ${esc(r.email)}</span>${r.note ? `<p>${esc(r.note)}</p>` : ''}</div>
-          <div class="row__side">${statusBadge(r.status)}${statusSelect('reservations', r)}</div>
-        </li>`).join('')}</ul>` : '<p class="muted">Aucune réservation sur cette période.</p>'}
+        <header class="card__head"><p class="eyebrow">Sur place</p><h2>Réservations</h2><p>Changez le statut avec la liste : « Terminée » quand la table est partie.</p></header>
+        ${o.reservations.length ? `<ul class="rows">${o.reservations.map((r) => row(r, 'reservations')).join('')}</ul>` : '<p class="muted">Aucune réservation sur cette période.</p>'}
       </section>
       <section class="card">
-        <header class="card__head"><p class="eyebrow">Click & collect</p><h2>Commandes à retirer</h2></header>
-        ${o.orders.length ? `<ul class="rows">${o.orders.map((x) => `<li class="row${x.status === 'CANCELLED' ? ' is-off' : ''}">
-          ${when(x)}
-          <div class="row__body"><strong>${esc(x.name)} · ${money(x.subtotalCents)}</strong><span><a href="tel:${esc(x.phone.replace(/[^\d+]/g, ''))}">${esc(x.phone)}</a> · ${esc(x.email)}</span>
-            <p class="row__items">${x.items.map((i) => `${i.quantity} × ${esc(i.productName)}`).join('<br>')}</p>${x.note ? `<p><em>« ${esc(x.note)} »</em></p>` : ''}</div>
-          <div class="row__side">${statusBadge(x.status)}${statusSelect('orders', x)}</div>
-        </li>`).join('')}</ul>` : '<p class="muted">Aucune commande sur cette période.</p>'}
+        <header class="card__head"><p class="eyebrow">À emporter</p><h2>Commandes</h2><p>Plus simple au quotidien : la <a href="/admin/cuisine">cuisine en direct</a>.</p></header>
+        ${o.orders.length ? `<ul class="rows">${o.orders.map((x) => row(x, 'orders')).join('')}</ul>` : '<p class="muted">Aucune commande sur cette période.</p>'}
       </section>
     </div>`;
 }
@@ -210,22 +244,42 @@ function printTicket(o) {
 
 // ---------- Clients ----------
 
+function clientRow(c) {
+  return `<li class="row" data-search="${esc(`${c.name} ${c.email} ${c.phone}`.toLowerCase())}">
+    <div class="row__avatar" aria-hidden="true">${esc(c.name.trim().charAt(0).toUpperCase())}</div>
+    <div class="row__body"><strong>${esc(c.name)}</strong><span><a href="${telOf(c.phone)}">${esc(c.phone)}</a> · ${esc(c.email)}</span></div>
+    <div class="row__side">${c.verified
+      ? `<span class="badge badge--ok">Validé</span>
+        <button type="button" class="btn btn--sm btn--ghost" data-customer="${c.id}" data-verified="false" title="Le client ne pourra plus commander ni réserver">Bloquer</button>
+        <button type="button" class="btn btn--sm btn--ghost" data-reset-password="${c.id}" data-name="${esc(c.name)}">${icon('lock', 16)}Mot de passe provisoire</button>
+        <button type="button" class="btn btn--sm btn--ghost btn--danger-ghost" data-delete-customer="${c.id}" data-name="${esc(c.name)}">${icon('trash', 16)}Supprimer</button>`
+      : `<span class="badge badge--wait">À valider</span>
+        <button type="button" class="btn btn--sm btn--ink" data-customer="${c.id}" data-verified="true">${icon('check', 16)}Valider</button>
+        <button type="button" class="btn btn--sm btn--ghost btn--danger-ghost" data-delete-customer="${c.id}" data-name="${esc(c.name)}">Refuser</button>`}
+    </div>
+  </li>`;
+}
+
 function clients() {
   const list = data.overview.customers;
+  const waiting = list.filter((c) => !c.verified);
+  const ok = list.filter((c) => c.verified);
   const manual = data.overview.settings.requireValidation;
-  return `${head('Comptes clients', 'Vos clients.', manual ? 'Un clic débloque ou rebloque les réservations et commandes d’un client. Mot de passe oublié : générez un mot de passe provisoire et donnez-le par téléphone.' : 'Les nouveaux comptes sont validés automatiquement (réglage dans « Services & créneaux »).')}
-    <div class="toolbar"><label class="field field--inline field--grow"><span>${icon('users', 18)}</span><input type="search" id="client-filter" placeholder="Rechercher un nom, un e-mail, un téléphone" aria-label="Rechercher un client"></label>
-      <strong class="toolbar__range">${list.length} compte${list.length > 1 ? 's' : ''} · ${pendingCount()} à valider</strong></div>
-    <section class="card">
-      ${list.length ? `<ul class="rows" id="client-rows">${list.map((c) => `<li class="row" data-search="${esc(`${c.name} ${c.email} ${c.phone}`.toLowerCase())}">
-        <div class="row__avatar" aria-hidden="true">${esc(c.name.trim().charAt(0).toUpperCase())}</div>
-        <div class="row__body"><strong>${esc(c.name)}</strong><span>${esc(c.email)} · <a href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a></span></div>
-        <div class="row__side">${c.verified ? '<span class="badge badge--ok">Validé</span>' : '<span class="badge badge--wait">À valider</span>'}
-          <button type="button" class="btn btn--sm ${c.verified ? 'btn--ghost' : 'btn--ink'}" data-customer="${c.id}" data-verified="${!c.verified}">${c.verified ? 'Retirer la validation' : 'Valider'}</button>
-          <button type="button" class="icon-btn" data-reset-password="${c.id}" data-name="${esc(c.name)}" aria-label="Mot de passe provisoire pour ${esc(c.name)}" title="Mot de passe provisoire">${icon('lock', 18)}</button>
-          <button type="button" class="icon-btn icon-btn--danger" data-delete-customer="${c.id}" data-name="${esc(c.name)}" aria-label="Supprimer le compte de ${esc(c.name)}" title="Supprimer le compte">${icon('trash', 18)}</button></div>
-      </li>`).join('')}</ul>` : '<p class="muted">Aucun compte client pour le moment.</p>'}
-    </section>`;
+  return `${head('Clients', 'Vos clients.', manual ? 'Un nouveau compte doit être validé avant de pouvoir commander ou réserver. Un client abusif se bloque en un clic.' : 'Attention : la validation des comptes est désactivée (Réglages › Horaires & services).')}
+    <div class="toolbar">
+      <label class="search-field">${icon('search', 18)}<input type="search" id="client-filter" placeholder="Nom, e-mail ou téléphone" aria-label="Rechercher un client"></label>
+      <strong class="toolbar__range">${list.length} compte${list.length > 1 ? 's' : ''}</strong>
+    </div>
+    <div id="client-rows" class="stack">
+      <section class="card${waiting.length ? ' card--attention' : ''}">
+        <header class="card__head"><h2>À valider (${waiting.length})</h2><p>${waiting.length ? 'Vérifiez que le nom et le téléphone sont crédibles. En cas de doute, appelez avant de valider. « Refuser » supprime le compte.' : 'Aucun compte en attente.'}</p></header>
+        ${waiting.length ? `<ul class="rows">${waiting.map(clientRow).join('')}</ul>` : ''}
+      </section>
+      <section class="card">
+        <header class="card__head"><h2>Clients validés (${ok.length})</h2><p>Mot de passe oublié : générez un mot de passe provisoire et donnez-le au client par téléphone.</p></header>
+        ${ok.length ? `<ul class="rows">${ok.map(clientRow).join('')}</ul>` : '<p class="muted">Aucun client validé pour le moment.</p>'}
+      </section>
+    </div>`;
 }
 
 // ---------- Services & créneaux ----------
@@ -239,44 +293,48 @@ function slotTimes(s) {
 function creneaux() {
   const s = data.overview.settings;
   const today = parisNow().date;
+  const hint = (t) => `<small class="field__hint">${esc(t)}</small>`;
   const serviceForm = (id, key, msgKey, title, text) => `<form class="card stack" id="${id}">
     <header class="card__head"><h2>${esc(title)}</h2><p>${esc(text)}</p></header>
     ${serviceSwitch(key, s[key] ? 'Ouvert sur le site' : 'Fermé sur le site', s[key], 'Les clients peuvent passer par le site.', 'Le site affiche le message ci-dessous.')}
-    <label class="field"><span>Message affiché quand le service est fermé</span><textarea name="${msgKey}" maxlength="200" rows="2" placeholder="Ex. Pause hivernale, retour le 3 mars.">${esc(s[msgKey] || '')}</textarea></label>
-    <button class="btn btn--ink btn--sm">Enregistrer le message</button>
+    <label class="field"><span>Message affiché si c’est fermé</span><textarea name="${msgKey}" maxlength="200" rows="2" placeholder="Ex. Pause hivernale, retour le 3 mars.">${esc(s[msgKey] || '')}</textarea></label>
+    <div class="form-actions form-actions--end"><button class="btn btn--ink btn--sm">Enregistrer le message</button></div>
   </form>`;
-  return `${head('Services & créneaux', 'Vos services en ligne.', 'Ouvrez ou fermez le click & collect et la réservation, réglez les créneaux et les fermetures exceptionnelles.')}
+  return `${head('Réglages', 'Horaires & services.', 'Ce que les clients peuvent faire sur le site, et quand.')}
     <div class="admin-cols">
       ${serviceForm('cc-form', 'clickCollectEnabled', 'clickCollectMessage', 'Click & collect', 'Commandes à emporter, avec retrait sur créneau.')}
       ${serviceForm('res-form', 'reservationsEnabled', 'reservationsMessage', 'Réservations en ligne', 'Tables réservées depuis le site.')}
     </div>
-    <section class="card">
-      <header class="card__head"><h2>Nouveaux comptes clients</h2><p>Avec la validation manuelle, un client ne peut ni réserver ni commander tant que vous n’avez pas validé son compte.</p></header>
-      ${serviceSwitch('requireValidation', 'Validation manuelle des comptes', s.requireValidation, 'Vous validez chaque nouveau client.', 'Les nouveaux clients peuvent commander tout de suite.')}
-    </section>
     <form class="card" id="settings-form">
-      <header class="card__head"><h2>Horaires et capacités</h2><p>Les limites s’appliquent immédiatement aux futurs créneaux.</p></header>
-      <div class="form-grid">
-        <label class="field"><span>Intervalle entre créneaux</span><select class="select" name="slotIntervalMinutes">${[5, 10, 15, 20, 30].map((v) => `<option value="${v}" ${s.slotIntervalMinutes === v ? 'selected' : ''}>${v} minutes</option>`).join('')}</select></label>
-        <label class="field"><span>Réservations par créneau</span><input name="reservationCapacity" type="number" min="1" max="30" required value="${s.reservationCapacity}"></label>
-        <label class="field"><span>Retraits par créneau</span><input name="pickupCapacity" type="number" min="1" max="80" required value="${s.pickupCapacity}"></label>
-        <label class="field"><span>Délai de préparation <small>(minutes avant un retrait)</small></span><input name="pickupLeadMinutes" type="number" min="0" max="240" required value="${s.pickupLeadMinutes ?? 15}"></label>
-        <label class="field"><span>Midi : début</span><input name="lunchStartMinutes" type="time" required value="${clock(s.lunchStartMinutes)}"></label>
-        <label class="field"><span>Midi : fin</span><input name="lunchEndMinutes" type="time" required value="${clock(s.lunchEndMinutes)}"></label>
-        <label class="field"><span>Soir : début</span><input name="dinnerStartMinutes" type="time" required value="${clock(s.dinnerStartMinutes)}"></label>
-        <label class="field"><span>Soir : fin</span><input name="dinnerEndMinutes" type="time" required value="${clock(s.dinnerEndMinutes)}"></label>
-      </div>
+      <header class="card__head"><h2>Jours et heures d’ouverture</h2><p>Les créneaux proposés aux clients en découlent.</p></header>
       <fieldset class="field"><legend>Jours d’ouverture</legend><div class="check-row">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label class="check-pill"><input type="checkbox" name="weekdays" value="${d}" ${s.openWeekdays.includes(d) ? 'checked' : ''}><span>${DAY_SHORT[d]}</span></label>`).join('')}</div></fieldset>
-      <button class="btn btn--ink">Enregistrer les créneaux</button>
+      <div class="form-grid form-grid--4 form-section">
+        <label class="field"><span>Midi : ouverture</span><input name="lunchStartMinutes" type="time" required value="${clock(s.lunchStartMinutes)}"></label>
+        <label class="field"><span>Midi : fermeture</span><input name="lunchEndMinutes" type="time" required value="${clock(s.lunchEndMinutes)}"></label>
+        <label class="field"><span>Soir : ouverture</span><input name="dinnerStartMinutes" type="time" required value="${clock(s.dinnerStartMinutes)}"></label>
+        <label class="field"><span>Soir : fermeture</span><input name="dinnerEndMinutes" type="time" required value="${clock(s.dinnerEndMinutes)}"></label>
+      </div>
+      <h3 class="form-title">Capacités</h3>
+      <div class="form-grid form-grid--4">
+        <label class="field"><span>Écart entre créneaux</span><select class="select" name="slotIntervalMinutes">${[5, 10, 15, 20, 30].map((v) => `<option value="${v}" ${s.slotIntervalMinutes === v ? 'selected' : ''}>${v} minutes</option>`).join('')}</select>${hint('12h00, 12h15, 12h30…')}</label>
+        <label class="field"><span>Tables par créneau</span><input name="reservationCapacity" type="number" min="1" max="30" required value="${s.reservationCapacity}">${hint('Réservations acceptées à la même heure.')}</label>
+        <label class="field"><span>Retraits par créneau</span><input name="pickupCapacity" type="number" min="1" max="80" required value="${s.pickupCapacity}">${hint('Commandes à emporter à la même heure.')}</label>
+        <label class="field"><span>Délai de préparation</span><input name="pickupLeadMinutes" type="number" min="0" max="240" required value="${s.pickupLeadMinutes ?? 15}">${hint('En minutes, avant un retrait.')}</label>
+      </div>
+      <div class="form-actions form-actions--end"><button class="btn btn--ink">Enregistrer les horaires</button></div>
     </form>
     <section class="card">
-      <header class="card__head"><h2>Fermetures exceptionnelles</h2><p>Fermez une journée entière ou un seul créneau, pour la réservation, le click & collect ou les deux.</p></header>
-      <form id="block-form" class="form-grid">
+      <header class="card__head"><h2>Validation des comptes clients</h2><p>Recommandé : activée. Un client ne peut commander ou réserver qu’après votre validation, ce qui évite les abus.</p></header>
+      ${serviceSwitch('requireValidation', 'Validation des comptes', s.requireValidation, 'Activée : vous validez chaque nouveau client.', 'Désactivée : les nouveaux comptes peuvent commander tout de suite.')}
+    </section>
+    <section class="card">
+      <header class="card__head"><h2>Fermetures exceptionnelles</h2><p>Congés, privatisation… Fermez une journée entière ou un seul créneau.</p></header>
+      <form id="block-form" class="form-grid form-grid--4">
         <label class="field"><span>Date</span><input name="date" type="date" required min="${today}" max="${addDays(today, 365)}"></label>
         <label class="field"><span>Créneau</span><select class="select" name="time"><option value="">Toute la journée</option>${slotTimes(s).map((t) => `<option value="${t}">${t.replace(':', 'h')}</option>`).join('')}</select></label>
-        <label class="field"><span>Concerne</span><select class="select" name="kind">${Object.entries(BLOCK_LABELS).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>
-        <label class="field"><span>Motif <small>(affiché aux clients pour une journée entière)</small></span><input name="reason" maxlength="120" placeholder="Ex. Congés, privatisation"></label>
-        <button class="btn btn--ink form-grid__submit">Ajouter la fermeture</button>
+        <label class="field"><span>Ce qui ferme</span><select class="select" name="kind">${Object.entries(BLOCK_LABELS).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>
+        <label class="field"><span>Motif</span><input name="reason" maxlength="120" placeholder="Ex. Congés, privatisation">${hint('Affiché aux clients pour une journée entière.')}</label>
+        <div class="form-grid__actions"><button class="btn btn--ink">Ajouter la fermeture</button></div>
       </form>
       ${data.blocks.length ? `<ul class="rows">${data.blocks.map((b) => `<li class="row">
         <div class="row__time">${b.time ? esc(b.time.replace(':', 'h')) : icon('calendar')}</div>
@@ -291,75 +349,81 @@ function creneaux() {
 function caisse() {
   const c = data.caisse;
   const cfg = c.config;
+  const ch = data.chift;
+  const linked = Boolean(ch?.config?.enabled || c.lastSync);
+  const fmt = (iso) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Paris' }).format(new Date(iso));
   const endpoint = `${location.origin}/api/caisse/v1/creneaux`;
   const example = JSON.stringify({ date: addDays(parisNow().date, 1), slots: [{ time: '19:30', reservations: 5, couverts: 18 }, { time: '20:00', reservations: 2, couverts: 6 }] }, null, 2);
-  return `${head('Connecteur caisse', 'Caisse L’Addition.', 'Quand la caisse signale beaucoup de réservations sur un créneau, ce créneau se ferme automatiquement sur le site.')}
-    <section class="kpis">
-      <article><span>Envoi direct · jeton</span><strong class="${c.tokenConfigured ? 'is-ok' : 'is-wait'}">${c.tokenConfigured ? 'Configuré' : 'À configurer'}</strong><small>${c.tokenConfigured ? 'La caisse peut envoyer ses créneaux.' : 'Voir « Brancher L’Addition » ci-dessous.'}</small></article>
-      <article><span>Dernier envoi de la caisse</span><strong class="kpi-text">${c.lastSync ? esc(new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Paris' }).format(new Date(c.lastSync.at))) : '—'}</strong><small>${c.lastSync ? `${c.lastSync.slots} créneau${c.lastSync.slots > 1 ? 'x' : ''} pour le ${esc(dateShort(c.lastSync.date))}` : 'Aucun envoi reçu pour l’instant.'}</small></article>
-      <article><span>Fermeture automatique</span><strong class="${cfg.enabled ? 'is-ok' : ''}">${cfg.enabled ? 'Active' : 'Inactive'}</strong><small>${cfg.enabled ? `Dès ${cfg.reservationThreshold || '—'} résas${cfg.coversThreshold ? ` ou ${cfg.coversThreshold} couverts` : ''}` : 'Les données de la caisse sont ignorées.'}</small></article>
+  const sw = (name, on, title, detail) => `<label class="switch-card${on ? ' is-on' : ''}"><input type="checkbox" role="switch" name="${name}" ${on ? 'checked' : ''}><span class="switch" aria-hidden="true"></span><span><strong>${esc(title)}</strong><small>${esc(detail)}</small></span></label>`;
+  return `${head('Réglages', 'Caisse L’Addition.', 'Facultatif : le site fonctionne très bien sans. Une fois la caisse reliée, un créneau déjà très chargé en caisse se ferme tout seul sur le site.')}
+    <section class="card status-card">
+      <div class="status-card__main">${icon('plug', 26)}<div>
+        <p class="eyebrow">État</p><h2>${linked ? 'Caisse reliée' : 'Pas encore reliée'}</h2>
+        <p>${linked ? (c.lastSync ? `Dernières données reçues le ${esc(fmt(c.lastSync.at))}.` : 'Synchronisation Chift activée.') : 'Rien à faire pour le moment. Le jour où vous voulez relier L’Addition :'}</p>
+      </div></div>
+      ${linked ? '' : `<ol class="steps steps--simple">
+        <li>Passer à l’offre <strong>L’Addition Premium</strong> (nécessaire aux intégrations).</li>
+        <li>Ouvrir un compte <strong>Chift</strong> (sur devis) et y connecter L’Addition.</li>
+        <li>Recopier les identifiants Chift dans « Réglages techniques » plus bas, puis activer la fermeture automatique.</li>
+      </ol>`}
     </section>
-    ${chiftCard()}
-    <div class="admin-cols">
-      <form class="card stack" id="caisse-form">
-        <header class="card__head"><h2>Règles de fermeture</h2><p>Un créneau du site se ferme dès qu’un des seuils est atteint dans la caisse.</p></header>
-        <label class="switch-card${cfg.enabled ? ' is-on' : ''}"><input type="checkbox" role="switch" name="enabled" ${cfg.enabled ? 'checked' : ''}><span class="switch" aria-hidden="true"></span><span><strong>Fermeture automatique</strong><small>Utiliser le remplissage envoyé par la caisse</small></span></label>
-        <div class="form-grid">
-          <label class="field"><span>À partir de … réservations en caisse</span><input name="reservationThreshold" type="number" min="0" max="500" value="${cfg.reservationThreshold}"></label>
-          <label class="field"><span>ou de … couverts <small>(0 = ignorer)</small></span><input name="coversThreshold" type="number" min="0" max="2000" value="${cfg.coversThreshold}"></label>
-        </div>
-        <div class="check-row">
-          <label class="check-pill"><input type="checkbox" name="blockReservations" ${cfg.blockReservations ? 'checked' : ''}><span>Fermer la réservation en ligne</span></label>
-          <label class="check-pill"><input type="checkbox" name="blockPickup" ${cfg.blockPickup ? 'checked' : ''}><span>Fermer aussi le click & collect</span></label>
-        </div>
-        <button class="btn btn--ink btn--sm">Enregistrer les règles</button>
-      </form>
-      <section class="card">
-        <header class="card__head"><h2>Remplissage reçu</h2><p>Les 14 prochains jours, tels que la caisse les a transmis.</p></header>
-        ${c.days.length ? c.days.map((d) => `<h3 class="subhead">${esc(dateLong(d.date))}</h3>
-          <table class="table"><thead><tr><th>Créneau</th><th>Résas caisse</th><th>Couverts</th><th>Site</th></tr></thead><tbody>
-          ${d.slots.map((v) => `<tr><td>${esc(v.time.replace(':', 'h'))}</td><td>${v.caisse.reservations}</td><td>${v.caisse.covers}</td><td>${v.reservation.blockedBy === 'caisse' ? '<span class="badge badge--off">Fermé par la caisse</span>' : v.reservation.available ? '<span class="badge badge--ok">Ouvert</span>' : `<span class="badge badge--wait">${esc(v.reservation.reason || 'Fermé')}</span>`}</td></tr>`).join('')}
-          </tbody></table>`).join('') : '<p class="muted">Aucune donnée reçue de la caisse sur les 14 prochains jours.</p>'}
-      </section>
-    </div>
+    <form class="card stack" id="caisse-form">
+      <header class="card__head"><h2>Fermeture automatique</h2><p>Un créneau du site se ferme dès que la caisse atteint un de ces seuils.</p></header>
+      ${sw('enabled', cfg.enabled, 'Fermeture automatique', cfg.enabled ? 'Active.' : 'Inactive : les données de la caisse sont ignorées.')}
+      <div class="form-grid">
+        <label class="field"><span>Seuil de réservations</span><input name="reservationThreshold" type="number" min="0" max="500" value="${cfg.reservationThreshold}"><small class="field__hint">Fermer dès ce nombre de réservations en caisse.</small></label>
+        <label class="field"><span>Seuil de couverts</span><input name="coversThreshold" type="number" min="0" max="2000" value="${cfg.coversThreshold}"><small class="field__hint">0 = ne pas utiliser.</small></label>
+      </div>
+      ${sw('blockReservations', cfg.blockReservations, 'Fermer la réservation en ligne', 'Sur le créneau saturé.')}
+      ${sw('blockPickup', cfg.blockPickup, 'Fermer aussi le click & collect', 'Sur le même créneau.')}
+      <div class="form-actions form-actions--end"><button class="btn btn--ink btn--sm">Enregistrer</button></div>
+    </form>
+    ${c.days.length ? `<section class="card">
+      <header class="card__head"><h2>Remplissage reçu de la caisse</h2><p>Les 14 prochains jours.</p></header>
+      ${c.days.map((d) => `<h3 class="subhead">${esc(dateLong(d.date))}</h3>
+        <table class="table"><thead><tr><th>Créneau</th><th>Résas caisse</th><th>Couverts</th><th>Site</th></tr></thead><tbody>
+        ${d.slots.map((v) => `<tr><td>${esc(v.time.replace(':', 'h'))}</td><td>${v.caisse.reservations}</td><td>${v.caisse.covers}</td><td>${v.reservation.blockedBy === 'caisse' ? '<span class="badge badge--off">Fermé par la caisse</span>' : v.reservation.available ? '<span class="badge badge--ok">Ouvert</span>' : `<span class="badge badge--wait">${esc(v.reservation.reason || 'Fermé')}</span>`}</td></tr>`).join('')}
+        </tbody></table>`).join('')}
+    </section>` : ''}
+    <details class="card doc" id="chift">
+      <summary class="card__head"><h2>Réglages techniques (Chift)</h2><p>Pour la personne qui installe la connexion avec L’Addition.</p></summary>
+      ${chiftInner()}
+    </details>
     <details class="card doc">
-      <summary class="card__head"><h2>Autre solution : envoi direct par la caisse</h2><p>Sans Chift, L’Addition (ou un intégrateur relié à L’Addition) peut envoyer le remplissage de ses créneaux, y compris les réservations à venir, à l’adresse ci-dessous.</p></summary>
+      <summary class="card__head"><h2>Autre solution : envoi direct par la caisse</h2><p>Pour un intégrateur relié à L’Addition, sans Chift.</p></summary>
       <ol class="steps">
         <li><strong>Offre Premium L’Addition.</strong> Les intégrations partenaires en dépendent.</li>
-        <li><strong>Demande d’accès.</strong> Dans l’espace reporting L’Addition, rubrique « Activation partenaires », ou auprès de votre conseiller L’Addition, demandez l’envoi des réservations vers votre site (ou passez par un intégrateur déjà connecté à L’Addition).</li>
-        <li><strong>Jeton du site.</strong> Générez un jeton secret et enregistrez-le côté site : <code>npx wrangler secret put CAISSE_API_TOKEN</code>. Transmettez-le uniquement à L’Addition ou à l’intégrateur.</li>
+        <li><strong>Demande d’accès.</strong> Dans l’espace reporting L’Addition, rubrique « Activation partenaires », ou auprès de votre conseiller, demandez l’envoi des réservations vers votre site (ou passez par un intégrateur déjà connecté).</li>
+        <li><strong>Jeton du site.</strong> Un jeton secret est enregistré côté site (variable <code>CAISSE_API_TOKEN</code>) et transmis uniquement à L’Addition ou à l’intégrateur. ${c.tokenConfigured ? '<span class="badge badge--ok">Jeton enregistré</span>' : '<span class="badge badge--wait">Pas encore de jeton</span>'}</li>
         <li><strong>Envoi des créneaux.</strong> À chaque changement (ou toutes les 5 minutes), la caisse envoie la journée concernée.</li>
       </ol>
       <div class="code"><p><b>PUT</b> ${esc(endpoint)}<br><b>Authorization:</b> Bearer &lt;jeton&gt;<br><b>Content-Type:</b> application/json</p><pre>${esc(example)}</pre></div>
-      <p class="tiny">Format accepté aussi : <code>{"date": "…", "reservations": [{"time": "19:30", "couverts": 4}, …]}</code>. Chaque envoi remplace la journée. Lecture côté caisse : <code>GET /api/caisse/v1/creneaux?date=…</code>, <code>/reservations?date=…</code> et <code>/commandes?date=…</code> (réservations et commandes passées sur le site).</p>
+      <p class="tiny">Format accepté aussi : <code>{"date": "…", "reservations": [{"time": "19:30", "couverts": 4}, …]}</code>. Chaque envoi remplace la journée. Lecture côté caisse : <code>GET /api/caisse/v1/creneaux?date=…</code>, <code>/reservations?date=…</code> et <code>/commandes?date=…</code>.</p>
     </details>`;
 }
 
-function chiftCard() {
+function chiftInner() {
   const ch = data.chift;
   if (!ch) return '';
   const c = ch.config;
   const fmt = (iso) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Paris' }).format(new Date(iso));
   const status = ch.status
-    ? (ch.status.ok ? `<span class="badge badge--ok">Connexion OK · ${esc(fmt(ch.status.at))}${ch.status.orders !== undefined ? ` · ${ch.status.orders} ticket(s) lus` : ''}</span>` : `<span class="badge badge--off">Erreur · ${esc(fmt(ch.status.at))}</span> <span class="tiny">${esc(ch.status.error || '')}</span>`)
+    ? (ch.status.ok ? `<span class="badge badge--ok">Connexion OK · ${esc(fmt(ch.status.at))}${ch.status.orders !== undefined ? ` · ${ch.status.orders} ticket(s) lus` : ''}</span>` : `<span class="badge badge--off">Échec du dernier test · ${esc(fmt(ch.status.at))}</span> <span class="tiny">${esc(ch.status.error || '')}</span>`)
     : '<span class="badge badge--wait">Jamais testée</span>';
-  const field = (name, label, value, attrs = '') => `<label class="field"><span>${label}</span><input name="${name}" value="${esc(value || '')}" maxlength="100" autocomplete="off" spellcheck="false" ${attrs}></label>`;
+  const field = (name, label, value) => `<label class="field"><span>${label}</span><input name="${name}" value="${esc(value || '')}" maxlength="100" autocomplete="off" spellcheck="false"></label>`;
   const locations = data.chiftLocations;
-  return `<section class="card" id="chift">
-    <header class="card__head"><p class="eyebrow">Recommandé</p><h2>Connexion L’Addition via Chift</h2>
-      <p>Chift relie la caisse L’Addition au site. Pendant les services, toutes les 5 minutes (ou dès qu’un ticket est encaissé si le webhook est configuré), les tickets du jour sont lus et rattachés aux créneaux : les règles de fermeture ci-dessous s’appliquent.</p></header>
-    <p class="chift-status">${status}</p>
+  return `<p class="chift-status">${status}</p>
     <form id="chift-form" class="stack" autocomplete="off">
-      <label class="switch-card${c.enabled ? ' is-on' : ''}"><input type="checkbox" role="switch" name="enabled" ${c.enabled ? 'checked' : ''}><span class="switch" aria-hidden="true"></span><span><strong>Synchronisation automatique</strong><small>Lire les tickets de la caisse pendant les services</small></span></label>
+      <label class="switch-card${c.enabled ? ' is-on' : ''}"><input type="checkbox" role="switch" name="enabled" ${c.enabled ? 'checked' : ''}><span class="switch" aria-hidden="true"></span><span><strong>Synchronisation automatique</strong><small>Lire les tickets de la caisse pendant les services (toutes les 5 minutes).</small></span></label>
       <div class="form-grid">
         ${field('accountId', 'Account ID', c.accountId)}
         ${field('clientId', 'Client ID', c.clientId)}
-        <label class="field"><span>Client Secret</span><input name="clientSecret" type="password" maxlength="500" autocomplete="new-password" placeholder="${ch.secretSet ? '•••••• enregistré (laisser vide pour le garder)' : 'Affiché une seule fois par Chift'}"></label>
-        ${field('consumerId', 'Consumer ID (le restaurant dans Chift)', c.consumerId)}
+        <label class="field"><span>Client Secret</span><input name="clientSecret" type="password" maxlength="500" autocomplete="new-password" placeholder="${ch.secretSet ? '•••••• enregistré' : 'Affiché une seule fois par Chift'}"></label>
+        ${field('consumerId', 'Consumer ID', c.consumerId)}
         ${locations.length
           ? `<label class="field"><span>Point de vente</span><select class="select" name="locationId"><option value="">Tous les points de vente</option>${locations.map((l) => `<option value="${esc(l.id)}" ${l.id === c.locationId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>`
           : field('locationId', 'Location ID <small>(facultatif)</small>', c.locationId)}
-        <label class="field"><span>Secret du webhook <small>(facultatif)</small></span><input name="webhookSecret" type="password" maxlength="500" autocomplete="new-password" placeholder="${ch.webhookSecretSet ? '•••••• enregistré' : 'Secret de signature défini dans Chift'}"></label>
+        <label class="field"><span>Secret du webhook <small>(facultatif)</small></span><input name="webhookSecret" type="password" maxlength="500" autocomplete="new-password" placeholder="${ch.webhookSecretSet ? '•••••• enregistré' : 'Défini dans Chift'}"></label>
       </div>
       <p class="tiny">Adresse du webhook à déclarer dans Chift (événement <code>pos.order.completed</code>) : <code>${esc(ch.webhookUrl)}</code></p>
       <div class="form-actions">
@@ -370,27 +434,42 @@ function chiftCard() {
       </div>
     </form>
     <details class="howto">
-      <summary>Comment obtenir ces informations ?</summary>
+      <summary>Où trouver ces informations ?</summary>
       <ol class="steps">
-        <li><strong>L’Addition Premium</strong> : les intégrations partenaires en dépendent.</li>
-        <li><strong>Compte Chift</strong> (sur devis) : créez une clé API sur <code>chift.app/api-keys</code>. Vous y trouvez l’Account ID, le Client ID et le Client Secret (affiché une seule fois, à copier tout de suite).</li>
+        <li><strong>Compte Chift</strong> (sur devis) : créez une clé API sur <code>chift.app/api-keys</code>. Vous y trouvez l’Account ID, le Client ID et le Client Secret (affiché une seule fois).</li>
         <li><strong>Le restaurant dans Chift</strong> : créez le « consumer » du P’tit Resto 29 et lancez la connexion L’Addition. Son identifiant est le Consumer ID.</li>
-        <li><strong>Côté L’Addition</strong> : reporting.laddition.com → « Activation partenaires » → tuile Chift → « Configurer » : générez la clé, collez-la dans Chift, puis « Vérifier la connexion ».</li>
+        <li><strong>Côté L’Addition</strong> : reporting.laddition.com → « Activation partenaires » → tuile Chift → « Configurer ».</li>
         <li><strong>Ici</strong> : renseignez les identifiants, « Tester la connexion », choisissez le point de vente, activez la synchronisation.</li>
-        <li><strong>Facultatif</strong> : dans Chift, créez un webhook <code>pos.order.completed</code> vers l’adresse ci-dessus avec un secret de signature, recopié ici : la mise à jour devient immédiate.</li>
       </ol>
-      <p class="tiny">Chift lit les tickets de caisse (heure, couverts, sur place ou à emporter) mais pas les réservations à venir : la fermeture automatique s’applique donc à la journée en cours. Le secret n’est jamais réaffiché ni renvoyé par le site.</p>
-    </details>
-  </section>`;
+      <p class="tiny">Chift lit les tickets de caisse mais pas les réservations à venir : la fermeture automatique s’applique à la journée en cours. Le secret n’est jamais réaffiché.</p>
+    </details>`;
 }
 
 // ---------- Carte ----------
 
+function productRow(x) {
+  return `<li class="row prow${x.available ? '' : ' is-off'}" data-search="${esc(`${x.name} ${x.description}`.toLowerCase())}">
+    <div class="row__thumb" data-photo-slot="product:${x.id}" data-photo-label="${x.image ? 'Changer' : 'Photo'}" ${x.image ? 'data-photo-removable="1"' : ''}>${x.image ? `<img src="${esc(safeImage(x.image))}" alt="" loading="lazy">` : icon('image', 20)}</div>
+    <div class="row__body"><strong>${esc(x.name)} <span class="prow__price">${money(x.priceCents)}</span></strong><span class="prow__desc">${esc(x.description)}</span></div>
+    <div class="row__side">
+      <label class="mini-switch mini-switch--text" title="Montrer ou cacher sur le site"><input type="checkbox" role="switch" data-toggle-product="${x.id}" ${x.available ? 'checked' : ''} aria-label="${esc(x.name)} en vente"><span class="switch" aria-hidden="true"></span><span>${x.available ? 'En vente' : 'Masqué'}</span></label>
+      ${x.available ? `<label class="check-pill check-pill--danger" title="Bloqué jusqu’à demain"><input type="checkbox" data-soldout="${x.id}" ${x.soldOut ? 'checked' : ''}><span>Épuisé aujourd’hui</span></label>` : ''}
+      <button type="button" class="btn btn--sm btn--ghost" data-edit-product="${x.id}">${icon('edit', 16)}Modifier</button>
+      <button type="button" class="icon-btn icon-btn--danger" data-delete-product="${x.id}" aria-label="Supprimer ${esc(x.name)}" title="Supprimer">${icon('trash', 18)}</button>
+    </div>
+  </li>`;
+}
+
 function carte() {
   const p = data.editing ? data.products.find((x) => x.id === data.editing) : null;
-  return `${head('La carte', 'Produits et prix.', 'Ajoutez, modifiez ou masquez un produit. Pour la photo d’un produit, glissez une image sur sa vignette (ou touchez-la sur téléphone).')}
-    <form class="card" id="product-form">
-      <header class="card__head"><h2>${p ? `Modifier « ${esc(p.name)} »` : 'Ajouter un produit'}</h2></header>
+  const open = Boolean(p) || data.addingProduct;
+  return `${head('Le site', 'La carte.', '« En vente » montre ou cache un produit sur le site. « Épuisé aujourd’hui » le bloque jusqu’à demain. Pour la photo, glissez une image sur la vignette.')}
+    <div class="toolbar">
+      <label class="search-field">${icon('search', 18)}<input type="search" id="product-filter" placeholder="Rechercher un produit" aria-label="Rechercher un produit"></label>
+      ${open ? '' : `<button type="button" class="btn btn--ink" data-add-product>${icon('plus', 18)}Ajouter un produit</button>`}
+    </div>
+    <form class="card" id="product-form" ${open ? '' : 'hidden'}>
+      <header class="card__head"><h2>${p ? `Modifier « ${esc(p.name)} »` : 'Nouveau produit'}</h2></header>
       <div class="form-grid">
         <label class="field"><span>Nom</span><input name="name" required maxlength="100" value="${esc(p?.name || '')}"></label>
         <label class="field"><span>Catégorie</span><select class="select" name="category">${Object.entries(CATEGORY_LABELS).map(([v, l]) => `<option value="${v}" ${p?.category === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
@@ -398,25 +477,16 @@ function carte() {
         <label class="field form-grid__wide"><span>Description</span><textarea name="description" required maxlength="350" rows="2">${esc(p?.description || '')}</textarea></label>
       </div>
       <div class="form-actions">
-        <label class="check-pill"><input type="checkbox" name="available" ${!p || p.available ? 'checked' : ''}><span>Disponible à la commande</span></label>
-        ${p ? '<button type="button" class="btn btn--ghost btn--sm" data-cancel-edit>Annuler</button>' : ''}
+        <label class="check-pill"><input type="checkbox" name="available" ${!p || p.available ? 'checked' : ''}><span>En vente sur le site</span></label>
+        <button type="button" class="btn btn--ghost btn--sm" data-cancel-edit>Annuler</button>
         <button class="btn btn--ink">${p ? 'Enregistrer' : 'Ajouter le produit'}</button>
       </div>
     </form>
     ${Object.entries(CATEGORY_LABELS).map(([category, label]) => {
       const list = data.products.filter((x) => x.category === category);
       if (!list.length) return '';
-      return `<section class="card"><header class="card__head"><h2>${esc(label)}</h2><p>${list.length} produit${list.length > 1 ? 's' : ''}</p></header>
-        <ul class="rows">${list.map((x) => `<li class="row${x.available ? '' : ' is-off'}">
-          <div class="row__thumb" data-photo-slot="product:${x.id}" data-photo-label="${x.image ? 'Changer' : 'Photo'}" ${x.image ? 'data-photo-removable="1"' : ''}>${x.image ? `<img src="${esc(safeImage(x.image))}" alt="" loading="lazy">` : icon('image', 20)}</div>
-          <div class="row__body"><strong>${esc(x.name)} · ${money(x.priceCents)}</strong><span>${esc(x.description)}</span></div>
-          <div class="row__side">
-            ${x.available ? `<label class="check-pill check-pill--danger" title="Épuisé pour aujourd’hui seulement"><input type="checkbox" data-soldout="${x.id}" ${x.soldOut ? 'checked' : ''}><span>Épuisé aujourd’hui</span></label>` : ''}
-            <label class="mini-switch" title="Disponible"><input type="checkbox" role="switch" data-toggle-product="${x.id}" ${x.available ? 'checked' : ''} aria-label="${esc(x.name)} disponible"><span class="switch" aria-hidden="true"></span></label>
-            <button type="button" class="icon-btn" data-edit-product="${x.id}" aria-label="Modifier ${esc(x.name)}">${icon('edit', 18)}</button>
-            <button type="button" class="icon-btn icon-btn--danger" data-delete-product="${x.id}" aria-label="Supprimer ${esc(x.name)}">${icon('trash', 18)}</button>
-          </div>
-        </li>`).join('')}</ul></section>`;
+      return `<section class="card prow-group"><header class="card__head"><h2>${esc(label)}</h2><p>${list.length} produit${list.length > 1 ? 's' : ''}</p></header>
+        <ul class="rows">${list.map(productRow).join('')}</ul></section>`;
     }).join('')}`;
 }
 
@@ -425,12 +495,12 @@ function carte() {
 function contenu() {
   const c = state.content;
   const f = (name, label, max, help = '') => `<label class="field"><span>${esc(label)}${help ? ` <small>${esc(help)}</small>` : ''}</span><input name="${name}" required maxlength="${max}" value="${esc(c[name] || '')}"></label>`;
-  return `${head('Contenu public', 'Les textes du site.', 'Ils s’affichent immédiatement sur la page d’accueil.')}
+  return `${head('Le site', 'Textes du site.', 'Ils s’affichent immédiatement sur la page d’accueil et en pied de page.')}
     <form class="card" id="content-form">
       <header class="card__head"><h2>À la une</h2></header>
       <div class="form-grid">
         ${f('heroEyebrow', 'Surtitre', 80)}
-        ${f('heroTitle', 'Titre', 160, 'le dernier mot est mis en valeur')}
+        ${f('heroTitle', 'Titre', 160, 'début en capitales, la suite dès « qui » en italique')}
         <label class="field form-grid__wide"><span>Texte</span><textarea name="heroText" required maxlength="500" rows="3">${esc(c.heroText || '')}</textarea></label>
       </div>
       <header class="card__head"><h2>Coordonnées</h2></header>
@@ -445,30 +515,25 @@ function contenu() {
     </form>`;
 }
 
-// ---------- Carrousel ----------
+// ---------- Burger de la semaine ----------
 
 function carrousel() {
   const slides = state.slides;
-  return `${head('Carrousel', 'Les burgers de la semaine.', 'Ajoutez la photo du burger de la semaine. La semaine suivante, « Exposer » la retire du carrousel et la range dans l’exposition.')}
-    <form class="card" id="slide-form">
-      <div class="form-grid">
-        <label class="field"><span>Titre</span><input name="title" required maxlength="100" placeholder="Ex. Le double bacon"></label>
-        <label class="field dropzone"><span>${icon('image')} Choisir une photo (PNG, JPEG ou WebP)</span><input name="image" required type="file" accept="image/png,image/jpeg,image/webp"></label>
-      </div>
-      <button class="btn btn--ink">Ajouter au carrousel</button>
-    </form>
-    <div class="drop-card" data-photo-slot="slide:new" data-photo-label="Choisir la photo"><p><strong>Nouveau burger de la semaine ?</strong> Glissez sa photo ici, puis renommez-le ci-dessous.</p></div>
+  return `${head('Le site', 'Burger de la semaine.', 'La photo à la une de l’accueil, avec le bouton « Je le commande ».')}
+    <ol class="howto-steps"><li><b>1</b>Ajoutez la photo du nouveau burger</li><li><b>2</b>Donnez-lui son nom</li><li><b>3</b>La semaine suivante : « Passer à l’exposition »</li></ol>
+    <div class="drop-card" data-photo-slot="slide:new" data-photo-label="Ajouter une photo"><p><strong>Nouveau burger de la semaine</strong><br>Glissez sa photo ici, ou touchez le bouton.</p></div>
     <section class="card">
+      <header class="card__head"><h2>À l’affiche (${slides.length})</h2><p>La première photo est celle qu’on voit en arrivant sur le site ; les autres défilent.</p></header>
       ${slides.length ? `<ul class="slides-admin">${slides.map((s, i) => `<li>
-        <div class="slides-admin__photo" data-photo-slot="slide:${s.id}" data-photo-label="Remplacer"><img src="${esc(safeImage(s.image))}" alt="" loading="lazy"></div>
-        <form class="slides-admin__title" data-slide-title="${s.id}"><label class="field"><span>Nom · position ${i + 1}</span><input name="title" required maxlength="100" value="${esc(s.title)}"></label><button class="btn btn--sm btn--ghost">OK</button></form>
-        <div class="row__side">
-          <button type="button" class="icon-btn" data-move-slide="${s.id}" data-move="up" aria-label="Monter ${esc(s.title)}" ${i === 0 ? 'disabled' : ''}>${icon('up', 18)}</button>
-          <button type="button" class="icon-btn" data-move-slide="${s.id}" data-move="down" aria-label="Descendre ${esc(s.title)}" ${i === slides.length - 1 ? 'disabled' : ''}>${icon('down', 18)}</button>
-          <button type="button" class="btn btn--sm btn--ghost" data-archive-slide="${s.id}" data-title="${esc(s.title)}" title="Retirer du carrousel et ajouter à l’exposition">${icon('star', 16)}Exposer</button>
-          <button type="button" class="icon-btn icon-btn--danger" data-delete-slide="${s.id}" aria-label="Supprimer ${esc(s.title)}">${icon('trash', 18)}</button>
+        <div class="slides-admin__photo" data-photo-slot="slide:${s.id}" data-photo-label="Remplacer"><img src="${esc(safeImage(s.image))}" alt="" loading="lazy">${i === 0 ? '<span class="slides-admin__first">En premier</span>' : ''}</div>
+        <form class="slides-admin__title" data-slide-title="${s.id}"><label class="field"><span>Nom du burger</span><input name="title" required maxlength="100" value="${esc(s.title)}"></label><button class="btn btn--sm btn--ink">Enregistrer</button></form>
+        <div class="slides-admin__actions">
+          <button type="button" class="btn btn--sm btn--ghost" data-move-slide="${s.id}" data-move="up" ${i === 0 ? 'disabled' : ''}>${icon('up', 16)}Monter</button>
+          <button type="button" class="btn btn--sm btn--ghost" data-move-slide="${s.id}" data-move="down" ${i === slides.length - 1 ? 'disabled' : ''}>${icon('down', 16)}Descendre</button>
+          <button type="button" class="btn btn--sm btn--gold" data-archive-slide="${s.id}" data-title="${esc(s.title)}">${icon('star', 16)}Passer à l’exposition</button>
+          <button type="button" class="btn btn--sm btn--ghost btn--danger-ghost" data-delete-slide="${s.id}">${icon('trash', 16)}Supprimer</button>
         </div>
-      </li>`).join('')}</ul>` : '<p class="muted">Le carrousel est vide : la page d’accueil n’affiche pas de photo.</p>'}
+      </li>`).join('')}</ul>` : '<p class="muted">Aucun burger à l’affiche : l’accueil montre la photo du restaurant.</p>'}
     </section>`;
 }
 
@@ -476,14 +541,14 @@ function carrousel() {
 
 function exposition() {
   const list = data.exhibits;
-  return `${head('Exposition', 'Les burgers de la semaine passés.', 'Ajoutez plusieurs photos d’un coup (depuis Instagram, Facebook ou votre téléphone), puis donnez à chacune un nom et la semaine où le burger était à la carte.')}
+  return `${head('Le site', 'Exposition.', 'La galerie des burgers de la semaine passés. Ajoutez plusieurs photos d’un coup (Instagram, Facebook, téléphone), puis nommez-les.')}
     <form class="card" id="expo-form">
+      <label class="picker"><input class="picker__input" name="images" type="file" accept="image/png,image/jpeg,image/webp" multiple><span class="picker__btn">${icon('image', 18)}Choisir des photos</span><span class="picker__info" id="expo-files">PNG, JPEG ou WebP · plusieurs à la fois</span></label>
       <div class="form-grid">
-        <label class="field dropzone form-grid__wide"><span>${icon('image')} Choisir une ou plusieurs photos (PNG, JPEG ou WebP)</span><input name="images" type="file" accept="image/png,image/jpeg,image/webp" multiple required></label>
         <label class="field"><span>Nom du burger <small>(facultatif)</small></span><input name="title" maxlength="100" placeholder="Ex. Le Blue Burger"></label>
         <label class="field"><span>Semaine du <small>(facultatif)</small></span><input name="weekOf" type="date" max="${addDays(parisNow().date, 14)}"></label>
       </div>
-      <div class="form-actions"><p class="tiny" id="expo-progress" aria-live="polite">Les photos trop lourdes sont réduites automatiquement avant l’envoi.</p><button class="btn btn--ink">Ajouter à l’exposition</button></div>
+      <div class="form-actions"><p class="tiny" id="expo-progress" aria-live="polite">Les photos lourdes sont réduites automatiquement.</p><button class="btn btn--ink">Ajouter à l’exposition</button></div>
     </form>
     <section class="card">
       <header class="card__head"><h2>${list.length} photo${list.length > 1 ? 's' : ''} exposée${list.length > 1 ? 's' : ''}</h2><p>Les plus récentes s’affichent en premier (selon la semaine indiquée).</p></header>
@@ -492,7 +557,7 @@ function exposition() {
         <form class="expo-admin__form" data-exhibit-form="${e.id}">
           <label class="field"><span>Nom</span><input name="title" maxlength="100" value="${esc(e.title)}" placeholder="Burger de la semaine"></label>
           <label class="field"><span>Semaine du</span><input name="weekOf" type="date" value="${esc(e.weekOf || '')}"></label>
-          <div class="expo-admin__actions"><button class="btn btn--ink btn--sm">Enregistrer</button><button type="button" class="icon-btn icon-btn--danger" data-delete-exhibit="${e.id}" aria-label="Retirer de l’exposition">${icon('trash', 18)}</button></div>
+          <div class="expo-admin__actions"><button class="btn btn--ink btn--sm">Enregistrer</button><button type="button" class="btn btn--sm btn--ghost btn--danger-ghost" data-delete-exhibit="${e.id}">${icon('trash', 16)}Retirer</button></div>
         </form>
       </li>`).join('')}</ul>` : '<p class="muted">L’exposition est vide.</p>'}
     </section>`;
@@ -502,20 +567,19 @@ function exposition() {
 
 function compte() {
   const u = state.user;
-  return `${head('Mon compte', 'Accès administrateur.', 'Changez ici le mot de passe provisoire. Une session d’administration dure 12 heures au plus.')}
+  return `${head('Réglages', 'Mon compte.', 'Changez ici votre mot de passe. Par sécurité, une session d’administration dure 12 heures au plus.')}
     <div class="admin-cols">
       <form class="card stack" id="admin-password-form">
-        <header class="card__head"><h2>Mot de passe</h2><p>12 caractères au moins conseillés, sans réutiliser un mot de passe existant.</p></header>
+        <header class="card__head"><h2>Mot de passe</h2><p>12 caractères au moins conseillés, à ne réutiliser nulle part ailleurs.</p></header>
         <label class="field"><span>Mot de passe actuel</span><input name="currentPassword" type="password" required autocomplete="current-password"></label>
         <label class="field"><span>Nouveau mot de passe</span><input name="newPassword" type="password" required minlength="10" maxlength="128" autocomplete="new-password"></label>
         <label class="field"><span>Confirmer le nouveau mot de passe</span><input name="confirmPassword" type="password" required minlength="10" maxlength="128" autocomplete="new-password"></label>
-        <button class="btn btn--ink">Changer le mot de passe</button>
+        <div class="form-actions form-actions--end"><button class="btn btn--ink">Changer le mot de passe</button></div>
       </form>
       <form class="card stack" id="admin-profile-form">
-        <header class="card__head"><h2>Identité</h2><p>Identifiant de connexion : <strong>${esc(u.email)}</strong></p></header>
+        <header class="card__head"><h2>Identité</h2><p>Adresse de connexion : <strong>${esc(u.email)}</strong></p></header>
         <label class="field"><span>Nom affiché</span><input name="name" required minlength="2" maxlength="80" value="${esc(u.name)}"></label>
-        <button class="btn btn--ink">Enregistrer</button>
-        <p class="tiny">Changer l’adresse de connexion se fait avec <code>npm run admin:remote</code> (voir le README).</p>
+        <div class="form-actions form-actions--end"><button class="btn btn--ink">Enregistrer</button></div>
       </form>
     </div>`;
 }
@@ -528,10 +592,18 @@ function sectionHtml() {
 
 function layout() {
   const pending = pendingCount();
+  const current = ALL_SECTIONS.find((x) => x.id === data.section) || ALL_SECTIONS[0];
+  const link = (x) => `<a href="/admin${x.id ? '/' + x.id : ''}" ${x.id === data.section ? 'aria-current="page"' : ''}>${icon(x.icon)}<span>${esc(x.label)}</span>${x.id === 'clients' && pending ? `<b class="count">${pending}</b>` : ''}</a>`;
   return `<div class="admin">
-    <aside class="admin__side">
+    <header class="admin__bar">
+      <button type="button" class="admin__menu-btn" data-admin-menu aria-expanded="false" aria-controls="admin-side">${icon('menu', 20)}<span>Menu</span>${pending ? `<b class="count">${pending}</b>` : ''}</button>
+      <strong class="admin__bar-title">${esc(current.label)}</strong>
+      <a class="admin__bar-site" href="/" aria-label="Voir le site" title="Voir le site">${icon('external', 20)}</a>
+    </header>
+    <div class="admin__scrim" data-admin-menu-close></div>
+    <aside class="admin__side" id="admin-side">
       <a class="brand brand--light" href="/admin"><img src="/brand/logo-rond.webp" alt="" width="40" height="40"><span class="brand__name">${esc(state.content?.restaurantName || 'Le P’tit Resto 29')}<small>Administration</small></span></a>
-      <nav class="admin__nav" aria-label="Administration">${SECTIONS.map((s) => `<a href="/admin${s.id ? '/' + s.id : ''}" ${s.id === data.section ? 'aria-current="page"' : ''}>${icon(s.icon)}<span>${esc(s.label)}</span>${s.id === 'clients' && pending ? `<b class="count">${pending}</b>` : ''}</a>`).join('')}</nav>
+      <nav class="admin__nav" aria-label="Administration">${SECTIONS.map((g) => `<p class="admin__group">${esc(g.group)}</p>${g.items.map(link).join('')}`).join('')}</nav>
       <div class="admin__foot"><a href="/">${icon('external')}<span>Voir le site</span></a><button type="button" data-action="logout">${icon('logout')}<span>Déconnexion</span></button></div>
     </aside>
     <main class="admin__main" id="admin-main">${sectionHtml()}</main>
@@ -548,12 +620,19 @@ let kitchenTimer = null;
 let clockTimer = null;
 let knownIds = null;
 window.addEventListener('focus', () => { document.title = document.title.replace(/^\(\d+\) /, ''); });
+document.addEventListener('keydown', (event) => {
+  const open = event.key === 'Escape' && document.querySelector('.admin.is-menu-open');
+  if (!open) return;
+  open.classList.remove('is-menu-open');
+  document.documentElement.classList.remove('no-scroll');
+});
 
 export function unmount() {
   clearInterval(pollTimer);
   clearInterval(kitchenTimer);
   clearInterval(clockTimer);
   pollTimer = null;
+  document.documentElement.classList.remove('no-scroll');
   document.title = document.title.replace(/^\(\d+\) /, '');
 }
 
@@ -643,8 +722,25 @@ export function mount(root) {
     try { await task(); if (message) toast(message); await refresh(); } catch (e) { toast(e.message, 'error'); }
   });
 
+  const setMenu = (open) => {
+    const admin = root.querySelector('.admin');
+    if (!admin) return;
+    admin.classList.toggle('is-menu-open', open);
+    root.querySelector('[data-admin-menu]')?.setAttribute('aria-expanded', String(open));
+    document.documentElement.classList.toggle('no-scroll', open);
+  };
+
   root.addEventListener('click', async (event) => {
     const t = event.target;
+    if (t.closest('[data-admin-menu]')) return setMenu(!root.querySelector('.admin')?.classList.contains('is-menu-open'));
+    if (t.closest('[data-admin-menu-close]') || t.closest('.admin__nav a, .admin__foot a, .admin__side .brand')) setMenu(false);
+    if (t.closest('[data-add-product]')) {
+      data.addingProduct = true;
+      data.editing = null;
+      root.innerHTML = layout();
+      $('#product-form [name=name]', root)?.focus();
+      return;
+    }
     const sound = t.closest('[data-sound]');
     if (sound) {
       const on = !soundOn();
@@ -714,7 +810,7 @@ export function mount(root) {
     if (delBlock) return run(delBlock, () => api(`/api/admin/blocks/${delBlock.dataset.deleteBlock}`, { method: 'DELETE' }), 'Créneau rouvert.');
     const edit = t.closest('[data-edit-product]');
     if (edit) { data.editing = edit.dataset.editProduct; root.innerHTML = layout(); $('#product-form', root).scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
-    if (t.closest('[data-cancel-edit]')) { data.editing = null; root.innerHTML = layout(); return; }
+    if (t.closest('[data-cancel-edit]')) { data.editing = null; data.addingProduct = false; root.innerHTML = layout(); return; }
     const delProduct = t.closest('[data-delete-product]');
     if (delProduct) {
       const product = data.products.find((x) => x.id === delProduct.dataset.deleteProduct);
@@ -743,13 +839,28 @@ export function mount(root) {
   root.addEventListener('input', (event) => {
     if (event.target.id === 'client-filter') {
       const q = event.target.value.trim().toLowerCase();
-      $$('#client-rows > li', root).forEach((li) => { li.hidden = q && !li.dataset.search.includes(q); });
+      $$('#client-rows li[data-search]', root).forEach((li) => { li.hidden = Boolean(q) && !li.dataset.search.includes(q); });
+    }
+    if (event.target.id === 'product-filter') {
+      const q = event.target.value.trim().toLowerCase();
+      $$('.prow-group', root).forEach((group) => {
+        let shown = 0;
+        $$('li[data-search]', group).forEach((li) => { li.hidden = Boolean(q) && !li.dataset.search.includes(q); if (!li.hidden) shown++; });
+        group.hidden = !shown;
+      });
     }
   });
 
   root.addEventListener('change', async (event) => {
     const t = event.target;
     if (t.id === 'admin-date' && t.value) { data.date = t.value; return run(null, async () => {}); }
+    if (t.matches('.picker__input')) {
+      const n = t.files?.length || 0;
+      const info = $('#expo-files', root);
+      if (info) info.textContent = n ? `${n} photo${n > 1 ? 's' : ''} choisie${n > 1 ? 's' : ''}` : 'PNG, JPEG ou WebP · plusieurs à la fois';
+      return;
+    }
+    if (t.matches('#caisse-form [role=switch], #chift-form [role=switch]')) { t.closest('.switch-card')?.classList.toggle('is-on', t.checked); return; }
     if (t.matches('[data-service]') && !t.closest('form') && t.dataset.service !== 'requireValidation') {
       const on = t.checked;
       return run(null, () => api('/api/admin/services', { method: 'PATCH', body: { [t.dataset.service]: on } }),
@@ -839,16 +950,11 @@ export function mount(root) {
       return run(button, async () => {
         await api(`/api/admin/products${editing ? '/' + editing : ''}`, { method: editing ? 'PATCH' : 'POST', body });
         data.editing = null;
+        data.addingProduct = false;
       }, editing ? 'Produit enregistré.' : 'Produit ajouté à la carte.');
     }
     if (form.id === 'content-form') {
       return run(button, () => api('/api/admin/content', { method: 'PATCH', body: Object.fromEntries(fd) }), 'Contenu du site mis à jour.');
-    }
-    if (form.id === 'slide-form') {
-      return run(button, async () => {
-        fd.set('image', await shrinkImage(fd.get('image')));
-        await api('/api/admin/carousel', { method: 'POST', body: fd });
-      }, 'Photo ajoutée au carrousel.');
     }
     if (form.id === 'expo-form') {
       const files = fd.getAll('images').filter((f) => f && f.size);

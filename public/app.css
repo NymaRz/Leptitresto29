@@ -852,11 +852,11 @@ details.doc[open] > summary h2::after { content: " −"; }
   .bento__photo { min-height: 360px; }
   .kitchen { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .admin { grid-template-columns: minmax(0, 1fr); background: var(--bg); }
-  .admin__side { position: sticky; z-index: 30; flex-direction: row; align-items: center; gap: 12px; height: auto; padding: 10px 12px; overflow-x: auto; }
-  .admin__side .brand__name { display: none; }
-  .admin__nav { display: flex; gap: 4px; }
-  .admin__nav a, .admin__foot a, .admin__foot button { width: auto; min-height: 42px; white-space: nowrap; }
-  .admin__foot { display: flex; margin: 0 0 0 auto; padding: 0; border: 0; }
+  .admin__bar { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: var(--night); color: var(--surface); }
+  .admin__side { position: fixed; z-index: 60; top: 0; bottom: 0; left: 0; width: min(300px, 86vw); height: 100vh; height: 100dvh; padding: 20px 14px calc(20px + env(safe-area-inset-bottom)); transform: translateX(-104%); transition: transform .28s var(--ease); }
+  .admin.is-menu-open .admin__side { transform: none; box-shadow: 0 0 60px rgba(0, 0, 0, .45); }
+  .admin__scrim { position: fixed; z-index: 55; inset: 0; display: block; background: rgba(14, 11, 8, .55); opacity: 0; pointer-events: none; transition: opacity .25s; }
+  .admin.is-menu-open .admin__scrim { opacity: 1; pointer-events: auto; }
   .admin-cols { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -969,3 +969,129 @@ details.doc[open] > summary h2::after { content: " −"; }
 .admin-head h1, .legal h1 { line-height: 1.06; }
 /* Champ piège anti-spam : invisible pour les visiteurs, rempli seulement par les robots. */
 .hp { position: absolute !important; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+
+/* ---------- 30. Administration simplifiée ---------- */
+html.no-scroll { overflow: hidden; }
+.admin__bar, .admin__scrim { display: none; }
+.admin__side { gap: 18px; }
+.admin__nav { gap: 2px; }
+.admin__group { margin: 16px 12px 6px; font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: #9a8f7f; }
+.admin__group:first-child { margin-top: 0; }
+.admin__menu-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 16px 8px 12px; border: 1.5px solid var(--gold); border-radius: 999px; background: transparent; color: var(--gold); font-weight: 700; }
+.admin__menu-btn .count { background: var(--danger); color: #fff; }
+.admin__bar-title { flex: 1; min-width: 0; overflow: hidden; font: 400 21px/1 var(--poster); text-transform: uppercase; text-overflow: ellipsis; white-space: nowrap; }
+.admin__bar-site { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--surface); }
+.admin__bar-site:hover { background: var(--night-2); }
+.admin-head { display: grid; gap: 4px; }
+.admin-head h1 { margin-bottom: 4px; }
+
+/* À faire maintenant */
+.todo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; }
+.todo__card { display: grid; align-content: start; gap: 8px; padding: 18px 18px 20px; border: 2px solid var(--ink); border-radius: var(--r); background: var(--surface); box-shadow: 5px 5px 0 var(--ink); }
+.todo__card > svg { color: var(--gold-ink); }
+.todo__card strong { font: 400 26px/1.02 var(--poster); text-transform: uppercase; }
+.todo__card p { font-size: 14.5px; color: var(--muted); }
+.todo__card .btn { justify-self: start; margin-top: 6px; }
+.todo__card--hot { background: var(--gold); }
+.todo__card--hot > svg, .todo__card--hot p { color: var(--ink); }
+.todo__card--hot .btn--gold { background: var(--ink); color: var(--gold); box-shadow: none; }
+.todo__card--warn { border-color: var(--danger); box-shadow: 5px 5px 0 var(--danger); }
+.todo__card--warn > svg { color: var(--danger); }
+.todo__card--ok > svg { color: var(--ok); }
+
+/* Lignes : plus de colonne écrasée, l'action passe dessous si la place manque */
+.row { flex-wrap: wrap; }
+.row__body { flex: 1 1 220px; }
+.row__body span { overflow-wrap: break-word; }
+.row__body a { color: inherit; }
+.row__side { flex: 0 1 auto; max-width: 100%; margin-left: auto; }
+.row__note { font-style: italic; }
+.select--status { font-weight: 700; }
+.select--status.tone-wait { background-color: var(--wait-soft); border-color: var(--gold-2); }
+.select--status.tone-ok { background-color: var(--ok-soft); border-color: rgba(43, 122, 73, .45); }
+.btn--danger-ghost { color: var(--danger); }
+.btn--danger-ghost:hover { border-color: var(--danger); }
+.card--attention { border: 2px solid var(--gold-2); box-shadow: 5px 5px 0 var(--gold); }
+#client-rows .row__side, .prow .row__side { gap: 8px; }
+
+/* Recherche */
+.search-field { display: flex; flex: 1 1 260px; align-items: center; gap: 10px; max-width: 460px; min-height: 48px; padding: 0 16px; border: 1.5px solid var(--line-strong); border-radius: 999px; background: var(--surface); color: var(--muted); }
+.search-field:focus-within { border-color: var(--ink); box-shadow: 0 0 0 4px rgba(232, 189, 74, .35); }
+.search-field input { flex: 1; min-width: 0; padding: 10px 0; border: 0; background: transparent; color: var(--ink); font: inherit; outline: none; }
+
+/* Formulaires alignés */
+.form-grid { align-items: start; }
+.form-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.form-grid__actions { display: flex; grid-column: 1 / -1; justify-content: flex-end; }
+.form-section { margin-top: 18px; }
+.form-title { margin: 4px 0 14px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 18px; }
+.form-actions--end { justify-content: flex-end; }
+.form-actions--end .check-pill { margin-right: auto; }
+.field__hint { font-size: 12.5px; line-height: 1.35; color: var(--muted); }
+.check-row { display: flex; flex-wrap: wrap; gap: 8px; }
+#settings-form > .field { margin-bottom: 4px; }
+
+/* Caisse */
+.status-card__main { display: flex; align-items: flex-start; gap: 16px; }
+.status-card__main > svg { flex: none; margin-top: 4px; color: var(--gold-ink); }
+.status-card h2 { font-size: clamp(22px, 2.4vw, 28px); }
+.status-card p:not(.eyebrow) { color: var(--muted); }
+.steps--simple { margin: 16px 0 0; padding-left: 62px; }
+details.doc > summary.card__head { margin-bottom: 0; }
+details.doc[open] > summary.card__head { margin-bottom: 18px; }
+
+/* Carte */
+.prow__price { margin-left: 6px; color: var(--gold-ink); font-weight: 800; white-space: nowrap; }
+.prow__desc { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.mini-switch--text { align-items: center; gap: 8px; min-width: 112px; font-size: 14px; font-weight: 600; }
+
+/* Burger de la semaine */
+.howto-steps { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.howto-steps li { display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; border-radius: 999px; background: var(--tint); font-size: 14px; font-weight: 600; }
+.howto-steps b { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--ink); color: var(--gold); font: 400 17px/1 var(--poster); }
+.slides-admin { gap: 16px; }
+.slides-admin li { grid-template-columns: 220px minmax(0, 1fr); grid-template-areas: "photo title" "photo actions"; align-items: start; gap: 12px 18px; padding: 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--tint); }
+.slides-admin__photo { grid-area: photo; }
+.slides-admin__title { grid-area: title; }
+.slides-admin__actions { display: flex; flex-wrap: wrap; grid-area: actions; gap: 8px; }
+.slides-admin__first { position: absolute; top: 8px; left: 8px; z-index: 2; padding: 4px 10px; border-radius: 999px; background: var(--gold); color: var(--ink); font-size: 12px; font-weight: 700; }
+.expo-admin__actions { flex-wrap: wrap; gap: 8px; }
+
+/* Sélecteur de photos */
+.picker { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 18px; padding: 18px; border: 2px dashed var(--gold-2); border-radius: var(--r); cursor: pointer; }
+.picker:hover { background: var(--tint); }
+.picker:focus-within { outline: 3px solid var(--gold-2); outline-offset: 2px; }
+.picker__input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.picker__btn { display: inline-flex; align-items: center; gap: 8px; min-height: 46px; padding: 10px 18px; border-radius: 999px; background: var(--ink); color: var(--surface); font-weight: 700; }
+.picker__info { font-size: 14px; color: var(--muted); }
+
+/* Outils photo : pas de texte d'aide en surimpression dans l'admin, sauf la zone de dépôt */
+.admin .photo-tools__hint { display: none; }
+.admin .drop-card .photo-tools__hint { display: block; color: var(--muted); text-shadow: none; }
+
+@media (max-width: 1060px) {
+  .admin__bar { display: flex; }
+  .admin__scrim { display: block; }
+  .admin__main { padding: 22px 16px 48px; }
+  .form-grid--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 860px) {
+  .todo__card strong { font-size: 24px; }
+  .slides-admin li { grid-template-columns: minmax(0, 1fr); grid-template-areas: "photo" "title" "actions"; }
+  .row__side { margin-left: 0; }
+  .steps--simple { padding-left: 22px; }
+  .toolbar .btn { width: 100%; }
+  .search-field { max-width: none; }
+}
+@media (max-width: 860px) {
+  .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .kpis article { padding: 12px; }
+  .kpis span { font-size: 10px; letter-spacing: .08em; }
+  .kpis small { font-size: 12px; }
+}
+@media (max-width: 520px) {
+  .form-grid--4 { grid-template-columns: minmax(0, 1fr); }
+  .row__side [data-reset-password] { order: 5; }
+  .admin-head h1 { font-size: 40px; }
+  .slides-admin__actions .btn { flex: 1 1 auto; }
+}
