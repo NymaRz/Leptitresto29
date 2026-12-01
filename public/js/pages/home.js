@@ -136,7 +136,7 @@ function closedCard(id, iconName, kicker, title, message) {
   const text = String(message).trim().replace(/([^.!?…])$/, '$1.');
   return `<section class="section" id="${id}"><div class="wrap"><div class="closed" data-reveal>
     <span class="closed__icon">${icon(iconName, 26)}</span>
-    <div><p class="kicker">${esc(kicker)}</p><h2 class="title">${esc(title)}</h2><p>${esc(text)} Vous pouvez toujours nous appeler au <a href="${telHref()}">${esc(state.content.phone)}</a>.</p></div>
+    <div><p class="kicker">${esc(kicker)}</p><h2 class="title">${esc(title)}</h2><p>${esc(text)} Vous pouvez toujours <a href="${telHref()}">nous appeler</a>.</p></div>
   </div></div></section>`;
 }
 
@@ -233,7 +233,7 @@ function hero() {
   </section>`;
 }
 
-const MARQUEE = ['Burgers maison', 'Pain bio', 'Frites maison', 'Producteurs locaux', 'Sur place', 'À emporter', 'Depuis 2015'];
+const MARQUEE = ['Burgers maison', 'Pain bio', 'Frites maison', 'Producteurs locaux', 'Sur place', 'À emporter'];
 function bands() {
   const run = (words) => words.map((w) => `<span>${esc(w)}</span><i aria-hidden="true">✦</i>`).join('');
   const a = run(MARQUEE);
@@ -642,7 +642,7 @@ function reserver() {
         <ul class="perks" role="list">
           <li>${icon('users')}<span>Jusqu’à ${r.maxGuests} personnes par réservation</span></li>
           <li>${icon('check')}<span>Confirmation immédiate, à ajouter à votre agenda</span></li>
-          <li>${icon('phone')}<span>Un grand groupe ? <a href="${telHref()}">${esc(state.content.phone)}</a></span></li>
+          <li>${icon('phone')}<span>Un grand groupe ? <a href="${telHref()}">Appelez-nous</a>.</span></li>
         </ul>
       </div>
       ${bookingForm()}
