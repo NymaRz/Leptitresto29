@@ -1,5 +1,5 @@
 // Crée (ou met à jour) le compte administrateur du restaurant.
-// Usage : npm run admin:local   ou   npm run admin:remote
+// Usage : npm run admin:local   ou   npm run admin:remote   ou (version Netlify) npm run admin:turso
 // Variables possibles : ADMIN_EMAIL, ADMIN_NAME, ADMIN_PASSWORD (sinon, saisie interactive).
 // Le mot de passe n'est jamais écrit sur le disque : seul son empreinte PBKDF2 est envoyée à la base.
 
@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { webcrypto as crypto } from 'node:crypto';
 
+const turso = process.argv.includes('--turso');
 const target = process.argv.includes('--remote') ? '--remote' : '--local';
 const rl = createInterface({ input: process.stdin, output: process.stdout });
 const ask = async (label, envName) => process.env[envName] || (await rl.question(label)).trim();
@@ -33,6 +34,15 @@ const sql = `INSERT INTO users (id, email, name, phone, role, verified, password
 VALUES (${q(crypto.randomUUID())}, ${q(email)}, ${q(name)}, '', 'admin', 1, ${q(passwordHash)})
 ON CONFLICT(email) DO UPDATE SET role = 'admin', verified = 1, name = excluded.name, password_hash = excluded.password_hash;
 DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = ${q(email)});`;
+
+if (turso) {
+  // Version Netlify : base Turso (TURSO_DATABASE_URL, TURSO_AUTH_TOKEN).
+  const { createClient } = await import('@libsql/client/web');
+  const db = createClient({ url: process.env.TURSO_DATABASE_URL, authToken: process.env.TURSO_AUTH_TOKEN });
+  await db.executeMultiple(sql);
+  console.log(`Compte administrateur prêt (Turso) : ${email}`);
+  process.exit(0);
+}
 
 const dir = mkdtempSync(join(tmpdir(), 'pr29-admin-'));
 try {

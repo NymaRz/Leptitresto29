@@ -138,3 +138,16 @@ ADMIN_EMAIL=… ADMIN_PASSWORD=… CAISSE_TOKEN=un-jeton-local npm test   # rece
 5. Nom de domaine (optionnel) : dans Cloudflare, *Workers & Pages → leptitresto29 → Settings → Domains & Routes → Add custom domain*.
 
 Une fois le site en ligne et vérifié, le site ChatGPT Sites peut être arrêté.
+
+## Variante : mettre en ligne sur Netlify + Turso (gratuit)
+
+La même API tourne aussi sur Netlify : `netlify/functions/api.mjs` branche `src/worker.js` sur une base **Turso** (libSQL, même SQL que D1) et sur **Netlify Blobs** pour les photos (`src/platform/`). La recette complète (158 contrôles) passe sur cette variante.
+
+1. Créer une base Turso et une clé d'accès (`turso db create leptitresto29`, `turso db tokens create leptitresto29`).
+2. Appliquer les migrations puis créer le compte admin :
+   ```bash
+   export TURSO_DATABASE_URL=libsql://…  TURSO_AUTH_TOKEN=…
+   npm run db:migrate:turso
+   ADMIN_EMAIL=… ADMIN_PASSWORD=… npm run admin:turso
+   ```
+3. Créer le site Netlify, renseigner `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` dans ses variables d'environnement, puis `npx netlify-cli deploy --prod`. `netlify.toml` décrit le reste (fichiers de `public/`, renvois vers l'application, synchronisation Chift planifiée).
