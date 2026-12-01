@@ -11,7 +11,9 @@ const DEFAULT_PHOTOS = {
   restoInset: { image: '/photos/burger-oignons.webp', objectKey: null },
 };
 const SITE_PHOTO_SLOTS = ['restoMain', 'restoInset'];
-const PBKDF2_ITERATIONS = 100000; // maximum accepté par Workers
+// Allégé (choix du restaurant) pour tenir dans les 10 ms de calcul par requête de l'offre gratuite Cloudflare Workers.
+// Les anciens mots de passe (100 000 itérations) restent valables et sont convertis à la connexion suivante.
+const PBKDF2_ITERATIONS = 20000;
 const LOGIN_MAX_FAILURES = { email: 10, ip: 30 };
 const LOGIN_WINDOW_SECONDS = 15 * 60;
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
@@ -565,6 +567,9 @@ async function handleApi(request, env, url) {
       throw new HttpError(401, 'Adresse e-mail ou mot de passe incorrect.');
     }
     await env.DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind(keys[0]).run();
+    if (!String(found.password_hash).startsWith(`pbkdf2$${PBKDF2_ITERATIONS}$`)) {
+      await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(password), found.id).run();
+    }
     return json({ user: publicUser(found), redirect: found.role === 'admin' ? '/admin' : '/' }, 200, { 'set-cookie': await createSession(env, found.id, found.role) });
   }
 

@@ -23,7 +23,7 @@ rl.close();
 if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Adresse e-mail invalide.');
 if (password.length < 10 || password.length > 128) throw new Error('Le mot de passe doit contenir entre 10 et 128 caractères.');
 
-const iterations = 100000;
+const iterations = 20000; // comme src/worker.js (offre gratuite Cloudflare Workers)
 const salt = crypto.getRandomValues(new Uint8Array(16));
 const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
 const hash = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256));
