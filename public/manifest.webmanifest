@@ -1,0 +1,21 @@
+{
+  "name": "Le P'tit Resto 29 · Burgers maison à Fouesnant",
+  "short_name": "P'tit Resto 29",
+  "description": "La carte, le click & collect et la réservation du P'tit Resto 29.",
+  "lang": "fr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4ede1",
+  "theme_color": "#151311",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Commander à emporter", "url": "/#commander" },
+    { "name": "Réserver une table", "url": "/#reserver" },
+    { "name": "L'exposition", "url": "/exposition" }
+  ]
+}

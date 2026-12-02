@@ -1,0 +1,25 @@
+{
+  "name": "leptitresto29",
+  "private": true,
+  "type": "module",
+  "description": "Site du P'tit Resto 29 : carte, click & collect, réservations et administration (Cloudflare Workers + D1 + KV).",
+  "scripts": {
+    "dev": "wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply leptitresto29 --local",
+    "db:migrate:remote": "wrangler d1 migrations apply leptitresto29 --remote",
+    "admin:local": "node scripts/create-admin.mjs --local",
+    "admin:remote": "node scripts/create-admin.mjs --remote",
+    "admin:turso": "node scripts/create-admin.mjs --turso",
+    "db:migrate:turso": "node scripts/turso-migrate.mjs",
+    "test": "node scripts/smoke-test.mjs",
+    "deploy": "wrangler deploy",
+    "deploy:cloudflare": "wrangler deploy -c wrangler.turso.jsonc"
+  },
+  "devDependencies": {
+    "wrangler": "4.161.0"
+  },
+  "dependencies": {
+    "@libsql/client": "0.18.0",
+    "@netlify/blobs": "11.1.9"
+  }
+}

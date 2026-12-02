@@ -1,1 +1,166 @@
-# Leptitresto29
+# Le P'tit Resto 29
+
+Site du P'tit Resto 29 (burgers maison, Fouesnant) : carte, click & collect avec créneaux de retrait, réservation de table, espace client avec fidélité, back-office du restaurant et connecteur pour la caisse L'Addition.
+
+Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflare Workers** (offre gratuite, usage commercial autorisé), avec une base **D1** (SQLite) et un espace **KV** pour les photos ajoutées depuis l'administration.
+
+## Le site
+
+- **Design** : identité « affiche de burger joint », dans la direction artistique d'origine (or `#e8bd4a`, crème `#f4ede1`, noir `#161412`) et avec ses textes. Grands titres condensés **Anton** en capitales, accents en italique Fraunces, texte DM Sans ; polices hébergées par le site (aucune requête vers Google ; Anton sous licence libre OFL, `public/fonts/anton-OFL.txt`). Aplats or et noir francs, contours et ombres nettes, bandeaux inclinés qui défilent, carte façon tableau noir, léger grain d'impression. Les animations se coupent si le téléphone le demande (« réduire les animations »).
+- **Accueil** :
+  - bandeau du haut : état d'ouverture **en direct avec compte à rebours** (« Ouvert · ferme dans 25 min ») et téléphone, sur toutes les pages ;
+  - premier écran : grand titre, carrousel des burgers de la semaine qui suit légèrement la souris, étiquette **« Burger de la semaine · 11,50 € — Je le commande »** qui l'ajoute au panier en un geste ;
+  - **carte avec recherche instantanée** (sans se soucier des accents, raccourci clavier « / ») et onglets par famille ; produits **épuisés du jour** signalés par un tampon ;
+  - click & collect avec panier en forme de ticket et **étapes** (panier → créneau → validation) ; **le panier est mémorisé** (il reste là si on ferme la page), compteur dans l'en-tête, petite animation quand on ajoute un produit ;
+  - créneaux de retrait et de réservation avec **places restantes** (« Plus que 2 », « Dernière place »), **revérifiés toutes les 45 secondes** : un créneau qui se remplit disparaît et le client est prévenu ;
+  - après une commande ou une réservation : récapitulatif, avancement de la commande et bouton **« Ajouter à mon agenda »** (fichier .ics compatible iPhone, Android, Outlook) ;
+  - réservation sur fond or, aperçu de l'exposition en bandeau défilant, bloc « Le resto » avec chiffres animés, horaires de la semaine et « Nous trouver » ;
+  - **chaque info pratique à un seul endroit** : état (ouvert / fermé), adresse et téléphone dans le bandeau du haut de toutes les pages ; horaires de la semaine, adresse, itinéraire et appel dans « Nous trouver » en bas de l'accueil ; pied de page court (une phrase, un bouton, le nom en grand, les liens). Les horaires affichés viennent toujours des réglages (plus de texte libre qui pourrait les contredire) ;
+  - barre de raccourcis en bas d'écran sur mobile ; barre de progression de lecture sous l'en-tête.
+- **Suivi de commande en direct** : dès qu'un client a une commande en cours, une barre sous l'en-tête affiche son avancement (**reçue → en cuisine → prête → retirée**). Elle se met à jour toute seule le jour du retrait (toutes les 20 secondes, et au retour sur la page) ; quand la commande est prête, le client est prévenu (message, vibration, notification s'il l'a acceptée).
+- **Aucun paiement sur le site** : tout se règle au restaurant. Le site n'affiche que les montants (« Total »), sans aucune mention ni fonction de paiement.
+- **Anti-spam et anti-abus** :
+  - **validation des comptes** par le restaurant (activée) : un compte non validé ne peut ni commander ni réserver ;
+  - inscription protégée : champ piège invisible (rempli seulement par les robots), formulaire envoyé en moins de 2,5 s refusé, **5 inscriptions par heure au plus depuis une même connexion**, pas de lien dans le nom ;
+  - **3 commandes en cours et 3 réservations à venir au plus par compte** (au-delà : appeler le restaurant), 20 essais de commande ou de réservation par heure et par compte ;
+  - connexion : 10 essais par e-mail et 30 par connexion sur 15 minutes ;
+  - un client abusif se bloque en un clic (« Retirer la validation ») ou se supprime depuis l'administration.
+- **Fiabilité** :
+  - **aucune commande en double** : chaque envoi porte un identifiant ; un double clic ou un réseau qui coupe au mauvais moment renvoie la commande déjà créée (même chose pour les réservations) ;
+  - **délai de préparation** réglable (15 minutes par défaut) : on ne peut pas commander un retrait dans les minutes qui viennent ;
+  - **épuisés du jour** refusés par le serveur pour un retrait le jour même (toujours possibles pour un autre jour) ;
+  - appels au serveur avec délai maximal et nouvel essai automatique pour les lectures ; **bandeau « hors connexion »** quand le réseau tombe ;
+  - **installable comme une application** (manifeste + service worker) : carte et horaires consultables même sans réseau ; les comptes, commandes et l'administration ne sont jamais mis en cache ;
+  - transitions fluides entre les pages (View Transitions) ; partage d'un burger de l'exposition (le lien ouvre directement ce burger en grand).
+- **Comptes clients** :
+  - inscription avec téléphone obligatoire ;
+  - validation par le restaurant, désactivable dans l'admin ;
+  - historique et points de fidélité (1 point par euro sur chaque commande retirée) ;
+  - **« Recommander »** : une ancienne commande remplit le panier en un geste (produits encore à la carte, option Gourmand comprise), il ne reste qu'à choisir le créneau ;
+  - annulation en ligne d'une réservation, ou d'une commande pas encore en préparation ;
+  - modification du nom, du téléphone et du mot de passe ; suppression du compte.
+  - Mot de passe oublié : le restaurant génère un mot de passe provisoire depuis l'admin et le communique par téléphone.
+- **Back-office** (`/admin`), pensé pour être compris sans mode d'emploi :
+  - menu regroupé en trois parties (**Au quotidien** : Aujourd'hui, Cuisine en direct, Clients ; **Le site** : La carte, Burger de la semaine, Exposition, Textes du site ; **Réglages** : Horaires & services, Caisse L'Addition, Mon compte), en tiroir sur téléphone ;
+  - écran **Aujourd'hui** qui commence par « ce qu'il y a à faire » (clients à valider, commandes à préparer ou prêtes, prochaine table avec bouton d'appel), puis le suivi jour / semaine / mois, mis à jour automatiquement toutes les 30 secondes (nouvelles commandes, réservations et inscriptions signalées) ;
+  - boutons avec du texte (« Valider », « Bloquer », « Mot de passe provisoire », « Passer à l'exposition »…), un seul sélecteur de statut coloré par ligne ;
+  - **Cuisine en direct** : les commandes du jour en trois colonnes (à préparer, en préparation, prêtes), mises à jour toutes les 15 secondes ; un bouton fait avancer chaque commande (le client le voit aussitôt), commandes en retard signalées en rouge, **ticket imprimable** (format caisse 72 mm), **signal sonore** et notification à chaque nouvelle commande, total du jour ;
+  - **épuisés aujourd'hui** : un geste depuis la Cuisine ou la Carte, remise à zéro automatique le lendemain ;
+  - clients : liste « À valider » séparée des clients validés, recherche, blocage, mot de passe provisoire, suppression ;
+  - services et créneaux : **interrupteurs click & collect et réservations en ligne** avec message affiché quand un service est fermé, horaires, capacités, délai de préparation, jours d'ouverture ;
+  - **fermetures exceptionnelles** d'une journée ou d'un créneau ;
+  - **Relier la caisse** : guide pas à pas écrit pour être suivi sans connaissances techniques, avec deux chemins au choix : **A. avec Chift** (conseillé, 9 étapes) ou **B. directement avec L'Addition** (5 étapes). Chaque étape dit où aller (L'Addition, Chift, le site), quoi faire, « c'est bon quand… » et « bloqué ? ». Messages prêts à copier pour Chift et L'Addition, codes Chift saisis dans l'étape même, test de connexion avec des messages d'erreur clairs, **code secret de la caisse créé en un clic** (affiché une seule fois, seule son empreinte est gardée). Le site coche lui-même les étapes qu'il peut vérifier, et la progression est enregistrée ;
+  - **caisse L'Addition** : état réel de la liaison, seuils de fermeture, réglages techniques (Chift, envoi direct) rangés à part ;
+  - carte avec recherche, ajout replié et photo par produit ; textes du site ; burger de la semaine (photo déposée, nom, passage à l'exposition) ; **exposition** ;
+  - **Mon compte** : changement du mot de passe administrateur.
+- **Exposition** (`/exposition`) : galerie des burgers de la semaine passés, avec agrandissement, flèches, clavier, balayage sur mobile et partage. Un burger du carrousel y passe d'un clic (« Exposer »).
+- **Photos par glisser-déposer** : connecté en administrateur, le bouton « Modifier les photos » du site permet de déposer une image directement sur un burger du carrousel, un produit de la carte, une photo du resto ou de l'exposition. Sur téléphone, un bouton ouvre la galerie ou l'appareil photo. Les photos lourdes sont réduites avant l'envoi (2000 px maximum).
+
+Données reprises du site d'origine le 25/11/2026 : textes, carte complète (42 produits avec prix et descriptions) et logos. **Aucune photo de l'ancien site n'est conservée** : les photos viennent des publications Facebook du restaurant (reprises de la fiche publique de l'Office de tourisme de Fouesnant). Les autres photos Instagram et Facebook se déposent depuis l'administration : l'accès automatique à ces réseaux n'est pas possible. **Non récupérables depuis l'extérieur** : comptes clients, historique, compte administrateur. Les clients recréent leur compte. Le compte admin se crée avec `npm run admin:remote`.
+
+## Connecteur caisse L'Addition
+
+### Via Chift (recommandé)
+
+[Chift](https://docs.chift.eu) est une API unifiée de caisses qui dispose d'un connecteur L'Addition. Le site lit, pendant les services, les tickets du jour (heure, nombre de couverts) et les rattache aux créneaux. Les seuils de fermeture s'appliquent ensuite. Chift ne donne pas accès aux réservations futures : la fermeture automatique porte sur la journée en cours. Pour essayer le guide sans compte Chift, une fausse API locale peut être branchée en local avec `CHIFT_API_URL=http://127.0.0.1:…` dans `.dev.vars` (cette variable n'est jamais lue en ligne sur Netlify).
+
+1. L'Addition Premium (nécessaire aux intégrations).
+2. Compte Chift (sur devis), clé API sur `chift.app/api-keys` : **Account ID**, **Client ID**, **Client Secret**.
+3. Dans Chift, créer le « consumer » du restaurant et le connecter à L'Addition. Côté L'Addition : reporting → « Activation partenaires » → tuile Chift → clé à coller dans Chift. Cela donne le **Consumer ID**.
+4. *Administration → Caisse L'Addition* : renseigner les identifiants, puis « Tester la connexion », choisir le point de vente et activer la synchronisation.
+   - Le secret est enregistré côté serveur et n'est jamais réaffiché. Il peut aussi être fourni avec `npx wrangler secret put CHIFT_CLIENT_SECRET`.
+5. Synchronisation automatique toutes les 5 minutes pendant les services (tâche planifiée Cloudflare).
+   - Facultatif : un webhook Chift `pos.order.completed` vers `/api/caisse/chift-webhook`, signé avec un secret partagé (HMAC-SHA256), la rend immédiate.
+
+### Envoi direct
+
+Quand la caisse signale beaucoup de réservations sur un créneau, ce créneau se ferme automatiquement sur le site. Les seuils se règlent dans *Administration → Caisse L'Addition* : nombre de réservations et/ou de couverts, et services concernés (réservation, click & collect).
+
+L'API de L'Addition n'est pas publique : elle est réservée à ses partenaires techniques, avec l'offre Premium et une activation depuis l'espace reporting (« Activation partenaires »). Le site expose donc une API que L'Addition, ou un intégrateur relié à L'Addition, appelle :
+
+```http
+PUT /api/caisse/v1/creneaux
+Authorization: Bearer <CAISSE_API_TOKEN>
+Content-Type: application/json
+
+{ "date": "2026-12-04", "slots": [ { "time": "19:30", "reservations": 5, "couverts": 18 } ] }
+```
+
+- Format accepté aussi : `{ "date": "…", "reservations": [ { "time": "19:30", "couverts": 4 } ] }`. Chaque envoi remplace la journée.
+- Chaque réservation de la caisse est rattachée au créneau du site qui contient son heure.
+- Lecture côté caisse (même jeton) : `GET /api/caisse/v1/creneaux?date=…` (état de chaque créneau), `/reservations?date=…` et `/commandes?date=…` (ce qui a été pris sur le site).
+- Jeton : le plus simple est de le créer dans *Administration → Relier la caisse* (chemin B) ; renouveler le code invalide l'ancien. Il peut aussi être fourni par l'hébergeur (`npx wrangler secret put CAISSE_API_TOKEN`, ou `.dev.vars` en local, non versionné). À transmettre uniquement à L'Addition ou à l'intégrateur.
+
+## Structure
+
+| Chemin | Rôle |
+| --- | --- |
+| `public/` | Interface : `index.html`, `app.css`, `js/` (modules : accueil, connexion, espace client, administration), polices, images, page légale, en-têtes de sécurité (`_headers`) |
+| `src/worker.js` | API : comptes, sessions, créneaux, commandes, réservations, services, fermetures, caisse, administration, photos |
+| `migrations/` | Schéma de la base et données de départ |
+| `scripts/create-admin.mjs` | Création du compte administrateur (le mot de passe n'est jamais stocké en clair) |
+| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (176 contrôles), **uniquement en local** |
+
+Sécurité :
+- **Mots de passe et sessions** :
+  - mots de passe hachés (PBKDF2-SHA256, 100 000 itérations) ;
+  - cookie de session `HttpOnly` / `Secure` / `SameSite=Lax` ;
+  - session d'administration limitée à 12 heures.
+- **Accès à l'administration** :
+  - toutes les routes d'administration (dont le dépôt de photos et les réglages Chift) sont vérifiées côté serveur ;
+  - les requêtes venant d'un autre site sont refusées (`Origin` et `Sec-Fetch-Site`) ;
+  - les tentatives de connexion sont limitées (10 par e-mail, 30 par IP, sur 15 min).
+- **Photos et caisse** :
+  - le contenu réel des images envoyées est vérifié ;
+  - une photo remplacée est effacée du stockage dès que plus rien ne l'utilise ;
+  - le jeton caisse et la signature Chift sont comparés à temps constant ;
+  - les secrets Chift ne sont jamais renvoyés au navigateur.
+- **Navigateur** : CSP stricte, aucun script externe.
+
+À faire avant la mise en ligne : compléter les champs surlignés de `public/mentions-legales.html` (SIRET, forme juridique, responsable de publication, e-mail). Les e-mails de confirmation ne sont pas branchés (service d'envoi à choisir, par exemple Brevo ou Resend).
+
+## Lancer en local
+
+```bash
+npm install
+npm run db:migrate:local
+npm run admin:local          # crée un compte admin local (e-mail + mot de passe demandés)
+echo "CAISSE_API_TOKEN=un-jeton-local" > .dev.vars
+npm run dev                  # http://127.0.0.1:8787
+ADMIN_EMAIL=… ADMIN_PASSWORD=… CAISSE_TOKEN=un-jeton-local npm test   # recette, dans un second terminal
+```
+
+## Mettre en ligne sur Cloudflare (gratuit)
+
+1. Créer un compte sur [dash.cloudflare.com](https://dash.cloudflare.com), puis : `npx wrangler login`.
+2. Créer la base et l'espace photos :
+   ```bash
+   npx wrangler d1 create leptitresto29
+   npx wrangler kv namespace create MEDIA
+   ```
+   Recopier les deux identifiants affichés dans `wrangler.jsonc` (`database_id` et `id`).
+3. Initialiser la base en ligne, créer le compte admin (avec les identifiants communiqués en privé, à changer ensuite dans *Administration → Mon compte*) et le jeton caisse :
+   ```bash
+   npm run db:migrate:remote
+   npm run admin:remote
+   npx wrangler secret put CAISSE_API_TOKEN
+   ```
+4. Publier : `npm run deploy`. Le site répond sur `https://leptitresto29.<votre-sous-domaine>.workers.dev`.
+5. Nom de domaine (optionnel) : dans Cloudflare, *Workers & Pages → leptitresto29 → Settings → Domains & Routes → Add custom domain*.
+
+Une fois le site en ligne et vérifié, le site ChatGPT Sites peut être arrêté.
+
+## Variante : mettre en ligne sur Netlify + Turso (gratuit)
+
+**En production : Cloudflare + Turso** — https://leptitresto29.nymarz.workers.dev (`wrangler.turso.jsonc`, `src/platform/cloudflare-turso.js`, offre gratuite Workers). Mise en ligne : `npm run deploy:cloudflare` (les fichiers de `public/` sont embarqués dans le Worker par `scripts/build-static.mjs`, avec les en-têtes de `public/_headers`). Détails : le Worker sert le site et l'API, avec la **même base Turso** que la version Netlify (aucune donnée à recopier) et les photos dans Cloudflare KV ; une photo pas encore copiée est reprise automatiquement depuis l'ancien site (`MEDIA_FALLBACK_ORIGIN`). Déploiement : `npx wrangler kv namespace create MEDIA -c wrangler.turso.jsonc` (identifiant à reporter dans le fichier), `npx wrangler secret put TURSO_AUTH_TOKEN -c wrangler.turso.jsonc`, puis `npx wrangler deploy -c wrangler.turso.jsonc`. À noter : la vérification d'un mot de passe (PBKDF2, 100 000 itérations) prend environ 17 ms de calcul, au-delà des 10 ms par requête de l'offre gratuite Workers ; l'offre Workers Paid n'a pas cette limite.
+
+La même API tourne aussi sur Netlify : `netlify/functions/api.mjs` branche `src/worker.js` sur une base **Turso** (libSQL, même SQL que D1) et sur **Netlify Blobs** pour les photos (`src/platform/`). La recette complète (176 contrôles) passe sur cette variante.
+
+1. Créer une base Turso et une clé d'accès (`turso db create leptitresto29`, `turso db tokens create leptitresto29`).
+2. Appliquer les migrations puis créer le compte admin :
+   ```bash
+   export TURSO_DATABASE_URL=libsql://…  TURSO_AUTH_TOKEN=…
+   npm run db:migrate:turso
+   ADMIN_EMAIL=… ADMIN_PASSWORD=… npm run admin:turso
+   ```
+3. Créer le site Netlify, renseigner `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` dans ses variables d'environnement, puis `npx netlify-cli deploy --prod`. `netlify.toml` décrit le reste (fichiers de `public/`, renvois vers l'application, synchronisation Chift planifiée).
