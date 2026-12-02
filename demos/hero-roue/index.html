@@ -1,0 +1,1074 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Le P’tit Resto 29 · Nos burgers</title>
+<meta name="description" content="La roue des burgers du P’tit Resto 29 : faites tourner pour découvrir nos burgers maison.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,800&display=swap" rel="stylesheet">
+<style>
+/* =====================================================================
+   RÉGLAGES : couleurs, tailles, durées et courbes d'animation
+   ===================================================================== */
+:root {
+  --night-1: #0b1226;
+  --night-2: #141c3a;
+  --red: #e63b2e;
+  --red-hot: #ff5a4a;
+  --ink: #f4f6fb;
+  --muted: #aeb6cb;
+  --line: rgba(255, 255, 255, .18);
+  --glass: rgba(255, 255, 255, .06);
+
+  --wheel: 140vmin;          /* diamètre de la roue */
+  --radius: 38vmin;          /* rayon du cercle sur lequel sont posés les burgers */
+  --burger-w: 55vmin;        /* largeur d'un burger */
+  --pad: clamp(20px, 6vw, 96px);
+
+  --dur: 900ms;                                /* durée d'un tour de roue */
+  --ease: cubic-bezier(.65, 0, .15, 1);        /* courbe du tour de roue */
+  --bounce: cubic-bezier(.34, 1.56, .64, 1);   /* rebond (décors, intro) */
+  --out: cubic-bezier(.2, .8, .2, 1);
+
+  --serif: "Fraunces", Georgia, "Times New Roman", serif;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: var(--night-1); }
+body { font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; }
+img { display: block; max-width: none; user-select: none; -webkit-user-drag: none; }
+button { font: inherit; color: inherit; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* =====================================================================
+   HERO plein écran
+   ===================================================================== */
+.hero {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  isolation: isolate;
+  background: radial-gradient(120% 95% at 28% 38%, var(--night-2) 0%, var(--night-1) 68%);
+  touch-action: pan-y pinch-zoom; /* le glisser horizontal est géré par le script */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: grab;
+}
+.hero.is-dragging { cursor: grabbing; }
+.hero.is-loading { opacity: 0; }
+
+/* Halo chaud derrière le burger principal (fixe) */
+.glow {
+  position: absolute; z-index: 0; left: 0; top: 0;
+  width: calc(var(--bw, 50vmin) * 1.9); height: calc(var(--bw, 50vmin) * 1.9);
+  margin: calc(var(--bw, 50vmin) * -.95) 0 0 calc(var(--bw, 50vmin) * -.95);
+  transform: translate3d(var(--fx, 60vw), var(--fy, 45vh), 0);
+  background: radial-gradient(circle, rgba(255, 140, 70, .16) 0%, rgba(230, 59, 46, .07) 38%, transparent 66%);
+  pointer-events: none;
+}
+
+/* =====================================================================
+   LA ROUE EN BOIS
+   ===================================================================== */
+.wheel-wrap {
+  position: absolute; z-index: 1;
+  width: var(--wheel); height: var(--wheel);
+  right: -35vmin; bottom: -45vmin;
+  pointer-events: none;
+}
+/* Deux couches tournent ensemble : le bois et le plateau des burgers. Une couche fixe éclaire entre les deux. */
+.wheel__wood, .wheel__slots {
+  position: absolute; inset: 0; border-radius: 50%;
+  transform: rotate(0deg);
+  transition: transform var(--dur) var(--ease);
+  will-change: transform;
+}
+.wheel__wood {
+  background:
+    radial-gradient(circle at 50% 50%, #24140a 0 2.4%, #5a3820 2.6% 3.4%, transparent 3.6%),                         /* moyeu */
+    repeating-radial-gradient(circle at 50% 50%, transparent 0 1.7vmin, rgba(0, 0, 0, .07) 1.7vmin 1.85vmin),          /* cernes */
+    repeating-linear-gradient(97deg, rgba(255, 226, 190, .035) 0 .25vmin, transparent .25vmin 1.1vmin,
+      rgba(0, 0, 0, .08) 1.1vmin 1.3vmin, transparent 1.3vmin 2.7vmin),                                                /* veinage */
+    conic-gradient(from 12deg, #4a2c19, #3a2213, #573521, #3c2314, #4d2e1a, #33200f, #51321d, #4a2c19);
+  box-shadow: inset 0 0 0 1.3vmin #2a170b, inset 0 0 0 1.55vmin rgba(255, 196, 140, .14);
+}
+.wheel__light {
+  position: absolute; inset: 0; border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 22%, rgba(255, 214, 170, .17), transparent 42%),
+    radial-gradient(circle, transparent 60%, rgba(0, 0, 0, .5) 100%);
+  box-shadow: 0 6vmin 14vmin rgba(0, 0, 0, .62), 0 0 0 1px rgba(0, 0, 0, .55), inset 0 1.2vmin 2.4vmin rgba(255, 220, 180, .10);
+}
+
+/* Emplacement d'un burger : un point du cercle (placement fixe, c'est le plateau qui tourne) */
+.slot {
+  position: absolute; left: 50%; top: 50%; width: 0; height: 0;
+  transform: rotate(var(--a)) translateX(var(--radius)) rotate(calc(-1 * var(--a)));
+}
+
+/* Le burger se contre-tourne (--counter) pour rester droit, puis prend son état : décalage, petite rotation, échelle */
+.burger {
+  position: absolute;
+  width: var(--burger-w);
+  aspect-ratio: 400 / 330;
+  left: calc(var(--burger-w) * -.5);
+  top: calc(var(--burger-w) * -.4125);
+  transform: rotate(var(--counter, 0deg)) translateY(var(--lift, 0px)) rotate(var(--tilt, 0deg)) scale(var(--scale, .8));
+  opacity: var(--alpha, 0);
+  transition: transform var(--dur) var(--ease), opacity var(--fade, 400ms) ease;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+.burger.is-active { --scale: 1;   --alpha: 1;   --lift: 0px;  --dim: 0; --fade: calc(var(--dur) * .55); }
+.burger.is-next   { --scale: .8;  --alpha: .55; --lift: 0px;  --dim: 1; --fade: calc(var(--dur) * .8); pointer-events: auto; cursor: pointer; }
+.burger.is-gone   { --scale: .9;  --alpha: 0;   --lift: -8vh; --dim: 0; --fade: calc(var(--dur) * .45); }
+.burger.is-hidden { --scale: .78; --alpha: 0;   --lift: 0px;  --dim: 1; --fade: calc(var(--dur) * .4); }
+@media (hover: hover) { .burger.is-next:hover { --alpha: .8; } }
+
+.burger__inner { position: absolute; inset: 0; }
+/* Deux images superposées : nette et « en retrait » (floue et sombre, filtre fixe).
+   On fait varier leur opacité : l'effet flou/sombre s'anime sans recalculer de filtre à chaque image. */
+.burger__img {
+  position: absolute;
+  /* la toile déborde du burger pour contenir son ombre portée (cuite au chargement) */
+  left: -15%; top: -6%; width: 130%; height: 136%;
+  will-change: opacity;
+  transition: opacity var(--dur) var(--ease);
+}
+.burger__img--sharp { opacity: calc(1 - var(--dim, 1)); }
+.burger__img--dim   { opacity: var(--dim, 1); }
+
+/* Pendant le glisser, la roue suit le doigt sans délai */
+.hero.is-dragging .wheel__wood,
+.hero.is-dragging .wheel__slots,
+.hero.is-dragging .burger { transition: none !important; }
+
+/* =====================================================================
+   DÉCORS FLOTTANTS (cornichon, tomate, salade, oignon, miettes)
+   ===================================================================== */
+.floaters {
+  position: absolute; z-index: 3; left: 0; top: 0; width: 0; height: 0;
+  transform: translate3d(var(--fx, 60vw), var(--fy, 45vh), 0);
+  pointer-events: none;
+}
+.floater {
+  position: absolute;
+  width: calc(var(--bw) * var(--size));
+  height: calc(var(--bw) * var(--size));
+  left: calc(var(--bw) * var(--x) - var(--bw) * var(--size) / 2);
+  top: calc(var(--bw) * var(--y) - var(--bw) * var(--size) / 2);
+  will-change: transform;
+}
+.floater__bob { width: 100%; height: 100%; animation: bob var(--bob, 5s) ease-in-out var(--bob-delay, 0s) infinite alternate; }
+.floater__inner { width: 100%; height: 100%; }
+.floater img { width: 100%; height: 100%; transform: rotate(var(--rot, 0deg)); } /* ombre et flou dessinés dans le SVG */
+@keyframes bob {
+  from { transform: translate3d(0, -8px, 0) rotate(-6deg); }
+  to   { transform: translate3d(0, 8px, 0) rotate(6deg); }
+}
+
+/* =====================================================================
+   TEXTE (à gauche, centré verticalement)
+   ===================================================================== */
+.copy {
+  position: absolute; z-index: 4;
+  left: var(--pad); top: 50%;
+  /* La colonne s'arrête avant le burger principal (bord gauche du dessin ≈ 100vw − 75vmin) */
+  width: min(640px, max(300px, calc(100vw - 77vmin - var(--pad))));
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.copy a, .copy button { pointer-events: auto; }
+.label {
+  display: flex; align-items: center; gap: 12px;
+  margin: 0 0 18px;
+  color: var(--red-hot);
+  font-size: 12px; font-weight: 800; letter-spacing: .28em; text-transform: uppercase;
+}
+.label::before { content: ""; width: 28px; height: 2px; background: currentColor; border-radius: 2px; }
+.title {
+  margin: 0 0 18px;
+  font-family: var(--serif);
+  font-weight: 800;
+  font-size: clamp(48px, 9vw, 120px);
+  line-height: .96;
+  letter-spacing: -.02em;
+  min-height: .96em;
+}
+.title .word { display: inline-block; white-space: nowrap; }
+.title .char {
+  display: inline-block;
+  background: linear-gradient(180deg, #ffffff 30%, #c3cadc 100%);
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent;
+  will-change: transform, opacity;
+}
+.desc {
+  max-width: 38ch;
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: clamp(15px, 1.25vw, 18px);
+  line-height: 1.5;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.tags { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 28px; padding: 0; list-style: none; }
+.tags li {
+  padding: 6px 11px;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--glass);
+  font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  color: #dfe4f0;
+  backdrop-filter: blur(4px);
+}
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; }
+.cta {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 15px 22px;
+  border: 0; border-radius: 6px;
+  background: var(--red); color: #fff;
+  font-weight: 800; font-size: 16px; text-decoration: none; white-space: nowrap;
+  box-shadow: 0 10px 26px rgba(230, 59, 46, .35);
+  transition: background-color .2s ease, transform .2s ease, box-shadow .2s ease;
+}
+.cta:hover { background: var(--red-hot); transform: translateY(-2px); box-shadow: 0 14px 30px rgba(230, 59, 46, .45); }
+.cta__sep { opacity: .7; }
+.more {
+  color: var(--muted); font-size: 14px; font-weight: 600; text-decoration: none;
+  border-bottom: 1px solid rgba(174, 182, 203, .4); padding-bottom: 2px;
+  transition: color .2s ease, border-color .2s ease;
+}
+.more:hover { color: var(--ink); border-color: var(--ink); }
+:focus-visible { outline: 2px solid #ffd2a8; outline-offset: 3px; border-radius: 6px; }
+
+/* =====================================================================
+   COMMANDES (en bas à gauche)
+   ===================================================================== */
+.controls {
+  position: absolute; z-index: 5;
+  left: var(--pad); bottom: max(clamp(18px, 5vh, 48px), env(safe-area-inset-bottom));
+  display: flex; align-items: center; gap: 12px;
+}
+.nav-btn {
+  display: grid; place-items: center;
+  width: 40px; height: 40px; padding: 0;
+  border: 1px solid var(--line); border-radius: 50%;
+  background: rgba(11, 18, 38, .55); color: var(--ink);
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: background-color .2s ease, border-color .2s ease, transform .2s ease;
+}
+.nav-btn:hover { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .4); }
+.nav-btn:active { transform: scale(.94); }
+.counter { display: flex; align-items: center; margin: 0 6px 0 8px; font-family: var(--mono); font-size: 14px; color: var(--ink); }
+.counter__now { position: relative; display: inline-block; width: 2ch; height: 1.25em; overflow: hidden; }
+.counter__now .roll { position: absolute; left: 0; top: 0; line-height: 1.25em; }
+.counter__total { color: var(--muted); }
+.hint { display: flex; align-items: center; gap: 8px; margin: 0 0 0 6px; color: var(--muted); font-size: 12px; letter-spacing: .04em; }
+.hint svg { flex: none; }
+.hint .touch { display: none; }
+@media (hover: none) { .hint .mouse { display: none; } .hint .touch { display: block; } }
+
+.grain {
+  position: absolute; inset: 0; z-index: 6; pointer-events: none; opacity: .06;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* =====================================================================
+   ÉCRANS : tablette, téléphone, téléphone couché
+   ===================================================================== */
+@media (max-width: 1180px) and (min-aspect-ratio: 4/5) {
+  .title { font-size: clamp(40px, 5.8vw, 120px); }
+}
+/* Téléphone et tablette en portrait : le texte passe en haut, la roue reste en bas à droite */
+@media (max-aspect-ratio: 4/5) {
+  /* En portrait, la roue remonte et grandit un peu pour occuper le bas de l'écran sans laisser de vide */
+  :root { --burger-w: 72vmin; --radius: 42vmin; --wheel: 150vmin; }
+  .wheel-wrap { right: -48vmin; bottom: -40vmin; }
+  .copy { top: max(28px, calc(env(safe-area-inset-top) + 18px)); right: var(--pad); width: auto; transform: none; }
+  .label { margin-bottom: 12px; }
+  .title { font-size: clamp(44px, 12vw, 84px); margin-bottom: 12px; }
+  .desc { margin-bottom: 14px; }
+  .tags { margin-bottom: 18px; }
+  .hint { display: none; }
+}
+/* Téléphone couché ou écran très bas */
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  .label { margin-bottom: 8px; }
+  .title { font-size: clamp(30px, 10vh, 56px); margin-bottom: 8px; }
+  .desc { -webkit-line-clamp: 1; margin-bottom: 10px; font-size: 14px; }
+  .tags { margin-bottom: 12px; }
+  .more, .hint { display: none; }
+  .cta { padding: 11px 16px; font-size: 14px; }
+}
+
+/* Mouvements réduits : pas de flottement, changements quasi instantanés */
+@media (prefers-reduced-motion: reduce) {
+  .floater__bob { animation: none; }
+  .cta, .nav-btn, .more { transition: none; }
+}
+</style>
+</head>
+<body>
+<main class="hero is-loading" id="hero" aria-roledescription="carrousel" aria-label="Nos burgers">
+  <div class="glow" id="glow" aria-hidden="true"></div>
+
+  <div class="wheel-wrap" id="wheel" aria-hidden="true">
+    <div class="wheel__wood" id="wood"></div>
+    <div class="wheel__light"></div>
+    <div class="wheel__slots" id="slots"></div>
+  </div>
+
+  <div class="floaters" id="floaters" aria-hidden="true"></div>
+
+  <section class="copy" aria-label="Burger sélectionné">
+    <p class="label" id="label">Burger de la semaine</p>
+    <h1 class="title" id="title" aria-live="polite"></h1>
+    <p class="desc" id="desc"></p>
+    <ul class="tags" id="tags" aria-label="Ingrédients phares"></ul>
+    <div class="actions" id="actions">
+      <a class="cta" id="cta" href="#">
+        <span>Je le commande</span><span class="cta__sep" aria-hidden="true">•</span><span id="price"></span>
+      </a>
+      <a class="more" id="more" href="#" target="_blank" rel="noopener">Ingrédients &amp; allergènes <span aria-hidden="true">↗</span></a>
+    </div>
+  </section>
+
+  <nav class="controls" id="controls" aria-label="Choisir un burger">
+    <button class="nav-btn" id="prev" type="button" aria-label="Burger précédent">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+    </button>
+    <button class="nav-btn" id="next" type="button" aria-label="Burger suivant">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    </button>
+    <p class="counter" aria-hidden="true"><span class="counter__now" id="count"></span><span class="counter__total">&nbsp;/&nbsp;<span id="total"></span></span></p>
+    <p class="hint">
+      <svg class="mouse" width="14" height="20" viewBox="0 0 14 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x=".7" y=".7" width="12.6" height="18.6" rx="6.3"/><path d="M7 4.5v3" stroke-linecap="round"/></svg>
+      <svg class="touch" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11V5a2 2 0 0 1 4 0v6"/><path d="M13 9.5a2 2 0 0 1 4 0V11a2 2 0 0 1 4 0v3a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3.4L4.3 14a2 2 0 0 1 3.4-2L9 14"/></svg>
+      <span>Glisser pour parcourir</span>
+    </p>
+  </nav>
+
+  <div class="grain" aria-hidden="true"></div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ===================================================================
+     RÉGLAGES
+     =================================================================== */
+  const CONFIG = {
+    activeAngle: 240,        // position du burger principal sur la roue (degrés, sens des aiguilles d'une montre depuis la droite)
+    duration: 900,           // durée d'un tour (ms), comme --dur
+    dragDegPerPx: 0.15,      // la roue suit le doigt : 0,15° par pixel
+    dragThreshold: 80,       // au-delà de 80 px, on change de burger
+    flickVelocity: 0.45,     // ou si le geste est assez rapide (px/ms)
+    wheelDebounce: 900,      // molette : un cran = un changement
+    autoplay: false,         // défilement automatique (désactivé)
+    autoplayDelay: 6000,
+    orderUrl: 'https://leptitresto29.nymarz.workers.dev/#commander',
+    allergensUrl: 'https://leptitresto29.nymarz.workers.dev/#carte',
+  };
+
+  /* ===================================================================
+     DONNÉES : les burgers (photos : burger-1.png … burger-5.png, PNG détourés)
+     Tant qu'une photo n'existe pas, un dessin SVG la remplace (art).
+     =================================================================== */
+  const BURGERS = [
+    {
+      id: 'groblochon', label: 'Burger de la semaine', name: 'Le Groblochon',
+      description: 'Crème poivrée, crousti de pommes de terre, oignons et poitrine, reblochon fondu. Viande au choix.',
+      ingredients: ['Reblochon', 'Poitrine', 'Crousti de pommes de terre'],
+      price: 11.5, image: 'burger-1.png', floaters: ['onion', 'lettuce', 'crumbs'], tilt: -3,
+      art: { cheese: 'reblochon', extras: ['bacon', 'crousti'], sauce: '#fbf3e4' },
+    },
+    {
+      id: 'smash', label: 'Burger de la semaine', name: 'Le P’tit Smash',
+      description: 'Steak smashé de 120 g, oignons rosés infusés sur le steak, cheddar et cornichons pickles.',
+      ingredients: ['Smashé 120 g', 'Cheddar', 'Pickles'],
+      price: 11.5, image: 'burger-2.png', floaters: ['pickle', 'onion', 'crumbs'], tilt: 4,
+      art: { cheese: 'cheddar', smash: true, lettuce: false, extras: ['pickles', 'redonion'] },
+    },
+    {
+      id: 'ambert', label: 'Burger de la semaine', name: 'Le Burger d’Ambert',
+      description: 'Crème poivrée, fourme d’Ambert, oignons caramélisés et salade verte. Viande au choix.',
+      ingredients: ['Fourme d’Ambert', 'Oignons caramélisés', 'Crème poivrée'],
+      price: 11.5, image: 'burger-3.png', floaters: ['lettuce', 'onion', 'crumbs'], tilt: -2,
+      art: { cheese: 'fourme', extras: ['caramel'], sauce: '#f7f1e6' },
+    },
+    {
+      id: 'berny', label: 'Burger de la semaine', name: 'Le Berny',
+      description: 'Cheddar, poitrine fumée, oignons frits, pickles de cornichons et mayonnaise béarnaise au curry.',
+      ingredients: ['Poitrine fumée', 'Oignons frits', 'Béarnaise curry'],
+      price: 11.5, image: 'burger-4.png', floaters: ['pickle', 'lettuce', 'crumbs'], tilt: 3,
+      art: { cheese: 'cheddar', extras: ['bacon', 'crispy', 'pickles'], sauce: '#f1d27c' },
+    },
+    {
+      id: 'cheese', label: 'Le classique', name: 'Le Cheese',
+      description: 'Bœuf haché 125 g, double cheddar, tomate, oignon rouge et sauce cocktail maison.',
+      ingredients: ['Double cheddar', 'Tomate', 'Sauce cocktail'],
+      price: 11.5, image: 'burger-5.png', floaters: ['tomato', 'onion', 'lettuce'], tilt: -4,
+      art: { cheese: 'cheddar', double: true, extras: ['tomato', 'redonion'], sauce: '#efa27c' },
+    },
+  ];
+
+  /* Emplacements des décors autour du burger (en largeurs de burger), profondeur 0 → 1 */
+  const FLOAT_SLOTS = [
+    { x: -0.58, y: -0.36, size: 0.16, depth: 1.0, rot: -18 },
+    { x: 0.54, y: -0.46, size: 0.12, depth: 0.55, rot: 24 },
+    { x: 0.62, y: 0.14, size: 0.14, depth: 0.8, rot: -10 },
+    { x: -0.46, y: 0.34, size: 0.1, depth: 0.32, rot: 30 },
+  ];
+
+  const N = BURGERS.length;
+  const STEP = 360 / N;
+  const reduceQuery = matchMedia('(prefers-reduced-motion: reduce)');
+  let reduced = reduceQuery.matches;
+
+  const state = { index: 0, rotation: 0, isAnimating: true, lastWheel: 0, drag: null, autoplay: 0, swapTimer: 0 };
+  let textAnims = [];
+
+  const $ = (sel) => document.querySelector(sel);
+  const hero = $('#hero');
+  const wheelWrap = $('#wheel');
+  const rotors = [$('#wood'), $('#slots')];
+  const slotsEl = $('#slots');
+  const floatLayer = $('#floaters');
+  const glow = $('#glow');
+  const titleEl = $('#title');
+  const labelEl = $('#label');
+  const descEl = $('#desc');
+  const tagsEl = $('#tags');
+  const actionsEl = $('#actions');
+  const priceEl = $('#price');
+  const countEl = $('#count');
+  const controlsEl = $('#controls');
+
+  const mod = (n, m) => ((n % m) + m) % m;
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const euro = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
+  const svgURI = (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  const dur = () => (reduced ? 1 : CONFIG.duration);
+
+  /* ===================================================================
+     ILLUSTRATIONS SVG (en attendant les photos détourées)
+     =================================================================== */
+  const CHEESE = { cheddar: ['#f8b42a', '#d98a10'], reblochon: ['#f4e2b8', '#c9a56a'], fourme: ['#efe7d6', '#c4b597'] };
+  const SEEDS = [[-78, -62, -20], [-50, -80, 12], [-18, -88, -4], [16, -89, 24], [50, -82, -14], [80, -66, 16], [-96, -38, 30],
+    [-64, -44, -8], [-30, -58, 6], [4, -64, -22], [38, -58, 10], [70, -46, -6], [100, -32, 18], [-6, -30, 0], [30, -26, -12], [-40, -22, 22]];
+
+  function bottomBun(y) {
+    return `<path d="M56 ${y} H344 C350 ${y + 34} 320 ${y + 56} 200 ${y + 58} C80 ${y + 56} 50 ${y + 34} 56 ${y} Z" fill="url(#bottom)"/>
+      <path d="M56 ${y} H344 C342 ${y + 9} 300 ${y + 14} 200 ${y + 14} C100 ${y + 14} 58 ${y + 9} 56 ${y} Z" fill="#f3cd95"/>`;
+  }
+  function lettuce(y) {
+    let d = `M44 ${y}`;
+    for (let x = 44, k = 0; x < 356; x += 26, k++) d += ` Q${x + 13} ${y - (k % 2 ? 20 : 12)} ${x + 26} ${y - 4}`;
+    return `<path d="${d} L356 ${y + 7} Q200 ${y + 15} 44 ${y + 7} Z" fill="#5aa832"/>
+      <path d="${d}" fill="none" stroke="#97d860" stroke-width="3" stroke-linecap="round" opacity=".8"/>`;
+  }
+  function tomato(y) {
+    return `<path d="M64 ${y} C64 ${y - 13} 336 ${y - 13} 336 ${y} C336 ${y + 7} 64 ${y + 7} 64 ${y} Z" fill="#d43a29"/>
+      <path d="M86 ${y - 4} C140 ${y - 10} 260 ${y - 10} 314 ${y - 4}" stroke="#f2775d" stroke-width="4" fill="none" stroke-linecap="round"/>`;
+  }
+  function patty(y, smash) {
+    if (smash) {
+      // Steak smashé : fin, large, bords croustillants en dentelle
+      let top = `M38 ${y - 6}`;
+      for (let x = 38, k = 0; x < 362; x += 18, k++) top += ` L${x + 9} ${y - 20 - (k % 3) * 3} L${x + 18} ${y - 14 - (k % 2) * 4}`;
+      const spots = [70, 110, 150, 190, 230, 270, 310, 340].map((x, k) => `<ellipse cx="${x}" cy="${y - 10 - (k % 3) * 2}" rx="${6 + (k % 3)}" ry="2.4" fill="#2a1207" opacity=".55"/>`).join('');
+      return `<path d="${top} L362 ${y - 4} L350 ${y + 2} H50 L38 ${y - 6} Z" fill="url(#patty)"/>${spots}
+        <path d="M60 ${y - 16} H340" stroke="#8b4a22" stroke-width="2" stroke-dasharray="6 10" opacity=".7"/>`;
+    }
+    const h = 36;
+    const spots = [[86, -20], [118, -28], [150, -14], [182, -26], [214, -18], [248, -27], [280, -15], [312, -24]]
+      .map(([x, dy], k) => `<ellipse cx="${x}" cy="${y + dy}" rx="${5 + (k % 3) * 2}" ry="2.6" fill="${k % 2 ? '#2a1207' : '#8a4a26'}" opacity=".55"/>`).join('');
+    return `<path d="M58 ${y - h / 2} C58 ${y - h} 92 ${y - h} 120 ${y - h} H280 C308 ${y - h} 342 ${y - h} 342 ${y - h / 2} C342 ${y} 308 ${y + 2} 280 ${y + 2} H120 C92 ${y + 2} 58 ${y} 58 ${y - h / 2} Z" fill="url(#patty)"/>${spots}`;
+  }
+  function cheese(y, kind) {
+    const [c1, c2] = CHEESE[kind] || CHEESE.cheddar;
+    const drips = [92, 150, 236, 302].map((x, k) => `<path d="M${x - 13} ${y} C${x - 10} ${y + 18 + (k % 2) * 6} ${x + 10} ${y + 22 + (k % 2) * 6} ${x + 13} ${y} Z" fill="${c1}"/>`).join('');
+    const specks = kind === 'fourme'
+      ? [[100, -4], [140, -6], [184, -3], [226, -6], [262, -4], [298, -6], [152, 8], [238, 10]].map(([x, dy]) => `<circle cx="${x}" cy="${y + dy}" r="2.6" fill="#4f6488"/>`).join('') : '';
+    return `<path d="M60 ${y - 10} H340 L334 ${y + 2} H66 Z" fill="${c1}"/>${drips}<path d="M62 ${y - 9} H338" stroke="${c2}" stroke-width="2" opacity=".6"/>${specks}`;
+  }
+  const EXTRAS = {
+    bacon: [10, (y) => [0, 1].map((k) => {
+      const yy = y - 4 - k * 5;
+      const d = `M${70 + k * 14} ${yy} Q${100 + k * 14} ${yy - 9} ${130 + k * 14} ${yy} T${190 + k * 14} ${yy} T${250 + k * 14} ${yy} T${310 + k * 14} ${yy}`;
+      return `<path d="${d}" stroke="#9c3523" stroke-width="10" fill="none" stroke-linecap="round"/><path d="${d}" stroke="#e8a58e" stroke-width="2.5" fill="none" stroke-linecap="round" opacity=".9"/>`;
+    }).join('')],
+    caramel: [8, (y) => [[80, -2], [118, -6], [160, -3], [200, -7], [240, -2], [282, -6], [320, -3]]
+      .map(([x, dy], k) => `<path d="M${x - 16} ${y + dy} q16 -14 32 0" stroke="${k % 2 ? '#8a4413' : '#b5651d'}" stroke-width="5" fill="none" stroke-linecap="round"/>`).join('')],
+    crispy: [8, (y) => [[90, -4], [120, -8], [150, -3], [178, -9], [205, -4], [232, -8], [262, -3], [292, -7], [318, -4]]
+      .map(([x, dy], k) => `<path d="M${x - 8} ${y + dy} q4 -7 9 -2 q5 -6 8 2 q-4 5 -9 3 q-5 4 -8 -3 Z" fill="${k % 2 ? '#d99a45' : '#c07a2a'}"/>`).join('')],
+    pickles: [6, (y) => [[76, 0], [200, -3], [322, 0]]
+      .map(([x, dy]) => `<ellipse cx="${x}" cy="${y + dy}" rx="26" ry="6" fill="#5d8a28"/><ellipse cx="${x}" cy="${y + dy - 1}" rx="20" ry="3.6" fill="#93ba4c"/>`).join('')],
+    crousti: [8, (y) => [[96, -3], [130, -6], [168, -2], [204, -7], [240, -3], [276, -6], [306, -2]]
+      .map(([x, dy], k) => `<rect x="${x - 7}" y="${y + dy - 7}" width="13" height="10" rx="2" transform="rotate(${(k * 37) % 50 - 25} ${x} ${y + dy})" fill="${k % 2 ? '#e4ab45' : '#cf8f2a'}"/>`).join('')],
+    redonion: [6, (y) => [[110, -2], [170, -5], [232, -2], [290, -5]]
+      .map(([x, dy]) => `<path d="M${x - 20} ${y + dy} q20 -10 40 0" stroke="#b16a9f" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M${x - 16} ${y + dy + 1} q16 -7 32 0" stroke="#f3dcef" stroke-width="2" fill="none" stroke-linecap="round"/>`).join('')],
+  };
+  function topBun(yb) {
+    const seeds = SEEDS.map(([dx, dy, r]) => `<ellipse cx="${200 + dx}" cy="${yb + dy}" rx="5.5" ry="2.6" transform="rotate(${r} ${200 + dx} ${yb + dy})" fill="#fff4dc"/>`).join('');
+    return `<path d="M52 ${yb} C50 ${yb - 74} 110 ${yb - 116} 200 ${yb - 118} C290 ${yb - 116} 350 ${yb - 74} 348 ${yb} C349 ${yb + 9} 338 ${yb + 12} 326 ${yb + 12} H74 C62 ${yb + 12} 51 ${yb + 9} 52 ${yb} Z" fill="url(#bun)"/>
+      <path d="M62 ${yb + 3} C120 ${yb + 11} 280 ${yb + 11} 338 ${yb + 3}" stroke="#8f4512" stroke-opacity=".35" stroke-width="3" fill="none"/>
+      <ellipse cx="152" cy="${yb - 82}" rx="72" ry="26" fill="url(#shine)"/>${seeds}`;
+  }
+  function burgerSVG(art = {}) {
+    const extras = art.extras || [];
+    let y = 246;
+    let body = bottomBun(y);
+    if (art.lettuce !== false) { body += lettuce(y - 2); y -= 10; }
+    if (extras.includes('tomato')) { body += tomato(y); y -= 12; }
+    body += patty(y, art.smash);
+    y -= art.smash ? 20 : 34;
+    if (art.cheese) { body += cheese(y + 6, art.cheese); y -= 6; if (art.double) { body += cheese(y + 2, art.cheese); y -= 6; } }
+    for (const name of extras) if (EXTRAS[name]) { const [h, draw] = EXTRAS[name]; body += draw(y); y -= h; }
+    if (art.sauce) {
+      const c = art.sauce;
+      body += `<path d="M62 ${y} Q90 ${y - 6} 120 ${y} T180 ${y} T240 ${y} T300 ${y} T340 ${y}" stroke="${c}" stroke-width="8" fill="none" stroke-linecap="round"/>
+        <path d="M128 ${y + 2} q4 12 8 0 M262 ${y + 2} q4 10 8 0" stroke="${c}" stroke-width="5" fill="none" stroke-linecap="round"/>`;
+      y -= 4;
+    }
+    body += topBun(y + 2);
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="330" viewBox="0 0 400 330"><defs>
+      <linearGradient id="bun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7bf73"/><stop offset=".55" stop-color="#d9822f"/><stop offset="1" stop-color="#a9561b"/></linearGradient>
+      <radialGradient id="shine" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+      <linearGradient id="bottom" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e59a48"/><stop offset="1" stop-color="#9c4f17"/></linearGradient>
+      <linearGradient id="patty" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6e3a20"/><stop offset="1" stop-color="#3a1b0d"/></linearGradient>
+      </defs>${body}</svg>`;
+  }
+
+  const ring = (n, r, draw) => Array.from({ length: n }, (_, k) => { const a = (k / n) * Math.PI * 2; return draw(50 + r * Math.cos(a), 50 + r * Math.sin(a), (a * 180) / Math.PI, k); }).join('');
+  const FLOATER_SVG = {
+    pickle: `<circle cx="50" cy="50" r="44" fill="#4f7d22"/><circle cx="50" cy="50" r="37" fill="#86b244"/><circle cx="50" cy="50" r="24" fill="#a9cd66"/>${ring(8, 16, (x, y, a) => `<ellipse cx="${x}" cy="${y}" rx="4.2" ry="2.4" transform="rotate(${a} ${x} ${y})" fill="#eef6cf"/>`)}`,
+    tomato: `<circle cx="50" cy="50" r="45" fill="#c92f22"/><circle cx="50" cy="50" r="39" fill="#ee5640"/>${ring(4, 19, (x, y, a) => `<ellipse cx="${x}" cy="${y}" rx="12" ry="8.5" transform="rotate(${a + 45} ${x} ${y})" fill="#f7a48c"/><circle cx="${x}" cy="${y}" r="2.2" fill="#fbe08e"/>`)}<circle cx="50" cy="50" r="7" fill="#f7c0aa"/>`,
+    lettuce: `<path d="M50 6 C66 8 74 18 84 24 C94 34 90 44 94 54 C96 68 86 74 80 84 C70 96 58 92 50 96 C42 92 30 96 20 84 C14 74 4 68 6 54 C10 44 6 34 16 24 C26 18 34 8 50 6 Z" fill="#5aa832"/><path d="M50 14 V90 M50 38 L30 26 M50 38 L70 26 M50 58 L26 48 M50 58 L74 48 M50 76 L34 70 M50 76 L66 70" stroke="#a6e07a" stroke-width="3" fill="none" stroke-linecap="round"/>`,
+    onion: `<circle cx="50" cy="50" r="38" fill="none" stroke="#f4e9f7" stroke-width="12"/><circle cx="50" cy="50" r="44" fill="none" stroke="#a5609f" stroke-width="3.5"/><circle cx="50" cy="50" r="27" fill="none" stroke="#e7d2ee" stroke-width="5"/><circle cx="50" cy="50" r="20" fill="none" stroke="#b47bb1" stroke-width="2"/>`,
+    crumbs: `<path d="M20 30 l12 -6 l8 10 l-10 8 Z" fill="#e2a65a"/><path d="M58 18 l9 2 l2 9 l-9 3 l-5 -7 Z" fill="#c98436"/><path d="M66 62 l14 -4 l4 12 l-12 6 Z" fill="#e8b46c"/><path d="M28 70 l7 -3 l4 6 l-7 4 Z" fill="#c98436"/><circle cx="48" cy="48" r="3.5" fill="#f3d09a"/>`,
+  };
+  // Ombre portée (et léger flou de profondeur pour les décors lointains) rendus une seule fois avec l'image
+  const floaterCache = new Map();
+  function floaterSrc(kind, far) {
+    const key = kind + (far ? ':loin' : '');
+    if (!floaterCache.has(key)) {
+      const blur = far ? '<feGaussianBlur stdDeviation="1.6"/>' : '';
+      floaterCache.set(key, svgURI(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="125" viewBox="-10 -10 120 125"><defs><filter id="f" x="-20%" y="-20%" width="140%" height="150%">${blur}<feDropShadow dx="0" dy="7" stdDeviation="5" flood-color="#000" flood-opacity=".45"/></filter></defs><g filter="url(#f)">${FLOATER_SVG[kind]}</g></svg>`));
+    }
+    return floaterCache.get(key);
+  }
+
+  /* ===================================================================
+     CONSTRUCTION
+     =================================================================== */
+  function buildBurgers() {
+    slotsEl.innerHTML = '';
+    BURGERS.forEach((b, i) => {
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      // Ordre inverse au sens de rotation : le burger suivant attend en bas à gauche de la roue.
+      slot.style.setProperty('--a', `${CONFIG.activeAngle - i * STEP}deg`);
+      const el = document.createElement('div');
+      el.className = 'burger is-hidden';
+      el.dataset.index = String(i);
+      el.style.setProperty('--tilt', `${b.tilt || 0}deg`);
+      el.innerHTML = '<div class="burger__inner"></div>';
+      slot.append(el);
+      slotsEl.append(slot);
+      b.el = el;
+      b.slot = slot;
+    });
+    $('#total').textContent = String(N).padStart(2, '0');
+    $('#more').href = CONFIG.allergensUrl;
+  }
+
+  // Charge une image ; renvoie l'image prête, ou null si elle n'existe pas encore
+  function loadImage(src) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => (img.decode ? img.decode().catch(() => {}) : Promise.resolve()).then(() => resolve(img.naturalWidth > 0 ? img : null));
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  async function preload() {
+    await Promise.all(BURGERS.map(async (b) => {
+      const photo = b.image ? await loadImage(b.image) : null;
+      b.img = photo || await loadImage(svgURI(burgerSVG(b.art)));
+    }));
+    bakeAll();
+    await Promise.race([document.fonts?.ready, wait(2500)]);
+  }
+
+  /**
+   * « Cuisson » des images : l'ombre portée (0 40px 60px) et la version en retrait (flou 2px, luminosité .6)
+   * sont dessinées une seule fois dans des toiles. Pendant la rotation, seules l'opacité et la position changent :
+   * le navigateur n'a plus aucun filtre à recalculer, d'où des tours fluides même sur téléphone.
+   * Fonctionne aussi avec des photos ouvertes en local (une toile affichée n'a pas besoin d'être relue).
+   */
+  let bakedWidth = 0;
+  function bake(img, W, kind) {
+    const H = Math.round(W * 0.825);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(W * 1.3);
+    canvas.height = Math.round(H * 1.36);
+    canvas.className = `burger__img burger__img--${kind}`;
+    canvas.setAttribute('aria-hidden', 'true');
+    const ctx = canvas.getContext('2d');
+    // Photo de n'importe quel format : centrée et contenue dans la zone du burger
+    const iw = img.naturalWidth || 400;
+    const ih = img.naturalHeight || 330;
+    const fit = Math.min(W / iw, H / ih);
+    const dw = iw * fit;
+    const dh = ih * fit;
+    const dx = W * 0.15 + (W - dw) / 2;
+    const dy = H * 0.06 + (H - dh) / 2;
+    let source = img;
+    if (kind === 'dim') {
+      // Flou léger : réduction puis agrandissement (identique dans tous les navigateurs)
+      const small = document.createElement('canvas');
+      small.width = Math.max(1, Math.round(dw / 2.6));
+      small.height = Math.max(1, Math.round(dh / 2.6));
+      small.getContext('2d').drawImage(img, 0, 0, small.width, small.height);
+      source = small;
+    }
+    const k = W / 495; // ombre réglée pour un burger de 495 px de large
+    ctx.shadowColor = kind === 'dim' ? 'rgba(0,0,0,.45)' : 'rgba(0,0,0,.55)';
+    ctx.shadowBlur = (kind === 'dim' ? 40 : 60) * k;
+    ctx.shadowOffsetY = (kind === 'dim' ? 26 : 40) * k;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, dx, dy, dw, dh);
+    if (kind === 'dim') {
+      ctx.shadowColor = 'transparent';
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillStyle = 'rgba(0,0,0,.4)'; // luminosité .6
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    return canvas;
+  }
+  function bakeAll(force = false) {
+    const css = BURGERS[0].el.offsetWidth || 400;
+    const W = Math.round(clamp(css * Math.min(devicePixelRatio || 1, 2), 360, 1000));
+    if (!force && bakedWidth && Math.abs(W - bakedWidth) / bakedWidth < 0.25) return; // petite variation : inutile de refaire
+    bakedWidth = W;
+    for (const b of BURGERS) {
+      if (!b.img) continue;
+      b.el.querySelector('.burger__inner').replaceChildren(bake(b.img, W, 'sharp'), bake(b.img, Math.round(W * 0.45), 'dim'));
+    }
+  }
+
+  /* ===================================================================
+     ROUE : rotation cumulée et états des burgers
+     =================================================================== */
+  function setDuration(ms) { hero.style.setProperty('--dur', `${Math.max(1, Math.round(ms))}ms`); }
+
+  function applyRotation(deg) {
+    for (const r of rotors) r.style.transform = `rotate(${deg}deg)`;
+    for (const b of BURGERS) b.el.style.setProperty('--counter', `${-deg}deg`);
+  }
+
+  function applyStates() {
+    BURGERS.forEach((b, i) => {
+      const rel = mod(i - state.index, N);
+      const cls = rel === 0 ? 'is-active' : rel === 1 ? 'is-next' : rel === N - 1 ? 'is-gone' : 'is-hidden';
+      b.el.className = `burger ${cls}`;
+    });
+  }
+
+  // Attend la fin de la rotation (transitionend), avec une sécurité si l'évènement n'arrive pas.
+  function afterTransition(el, ms) {
+    return new Promise((resolve) => {
+      let done = false;
+      const end = (e) => {
+        if (done || (e && (e.target !== el || e.propertyName !== 'transform'))) return;
+        done = true;
+        el.removeEventListener('transitionend', end);
+        clearTimeout(timer);
+        resolve();
+      };
+      el.addEventListener('transitionend', end);
+      const timer = setTimeout(() => end(), ms + 120);
+    });
+  }
+
+  function popActive() {
+    if (reduced) return;
+    const inner = BURGERS[state.index].el.querySelector('.burger__inner');
+    inner.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.03)' }, { transform: 'scale(1)' }], { duration: 400, easing: 'ease-out' });
+  }
+
+  /**
+   * Va au burger « index ». direction : +1 (suivant) ou -1 (précédent).
+   * Suivant : la roue tourne dans le sens des aiguilles d'une montre, le burger d'en bas à gauche
+   * monte à la place principale et l'ancien part vers le haut. La rotation est cumulée (jamais remise à zéro).
+   */
+  function goTo(index, direction, options = {}) {
+    const target = mod(index, N);
+    if (state.isAnimating || state.drag || target === state.index) return false;
+    const dir = direction || (mod(target - state.index, N) <= N / 2 ? 1 : -1);
+    const steps = dir > 0 ? mod(target - state.index, N) : mod(state.index - target, N);
+    state.isAnimating = true;
+    state.rotation += dir * steps * STEP;
+    state.index = target;
+    const ms = reduced ? 1 : options.duration || CONFIG.duration * (steps > 1 ? 1.25 : 1);
+    setDuration(ms);
+    applyRotation(state.rotation);
+    applyStates();
+    updateText(dir);
+    updateCounter(dir);
+    spawnFloaters();
+    afterTransition(rotors[1], ms).then(() => {
+      state.isAnimating = false;
+      setDuration(CONFIG.duration);
+      popActive();
+      restartAutoplay();
+    });
+    return true;
+  }
+  const next = () => goTo(state.index + 1, 1);
+  const prev = () => goTo(state.index - 1, -1);
+
+  /* ===================================================================
+     TEXTE : sortie lettre par lettre, puis entrée du nouveau titre
+     =================================================================== */
+  function titleHTML(name) {
+    let k = 0;
+    const words = name.split(' ').map((w) => `<span class="word">${[...w].map((c) => `<span class="char" data-k="${k++}">${esc(c)}</span>`).join('')}</span>`);
+    return `<span class="sr-only">${esc(name)}</span><span aria-hidden="true">${words.join(' ')}</span>`;
+  }
+
+  function renderText() {
+    const b = BURGERS[state.index];
+    labelEl.textContent = b.label || 'Burger signature';
+    titleEl.innerHTML = titleHTML(b.name);
+    descEl.textContent = b.description;
+    tagsEl.innerHTML = b.ingredients.slice(0, 3).map((t) => `<li>${esc(t)}</li>`).join('');
+    priceEl.textContent = euro.format(b.price);
+    const cta = $('#cta');
+    cta.href = CONFIG.orderUrl;
+    cta.setAttribute('aria-label', `Commander ${b.name}, ${euro.format(b.price)}`);
+  }
+
+  function animateTextIn(startDelay = 0) {
+    if (reduced) return;
+    const chars = [...titleEl.querySelectorAll('.char')];
+    chars.forEach((c, k) => textAnims.push(c.animate(
+      [{ transform: 'translateY(30px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }],
+      { duration: 560, delay: startDelay + k * 30, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' })));
+    const after = startDelay + Math.min(chars.length * 30, 300);
+    [labelEl, descEl, tagsEl, actionsEl].forEach((el, k) => textAnims.push(el.animate(
+      [{ transform: 'translateY(12px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }],
+      { duration: 500, delay: (k === 0 ? startDelay : after) + k * 80, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' })));
+  }
+
+  function updateText(dir, { intro = false } = {}) {
+    // Clics rapides : on termine proprement les animations en cours
+    clearTimeout(state.swapTimer);
+    textAnims.forEach((a) => a.cancel());
+    textAnims = [];
+    if (intro || reduced) { renderText(); animateTextIn(0); return; }
+
+    const outs = [];
+    [...titleEl.querySelectorAll('.char')].forEach((c, k) => outs.push(c.animate(
+      [{ transform: 'translateY(0)', opacity: 1 }, { transform: 'translateY(-20px)', opacity: 0 }],
+      { duration: 300, delay: k * 20, easing: 'cubic-bezier(.5,0,.9,.4)', fill: 'forwards' })));
+    [labelEl, descEl, tagsEl, actionsEl].forEach((el, k) => outs.push(el.animate(
+      [{ transform: 'translateY(0)', opacity: 1 }, { transform: 'translateY(-12px)', opacity: 0 }],
+      { duration: 240, delay: k * 50, easing: 'ease-in', fill: 'forwards' })));
+    textAnims.push(...outs);
+
+    state.swapTimer = setTimeout(() => {
+      outs.forEach((a) => a.cancel());
+      textAnims = [];
+      renderText();
+      animateTextIn(0);
+    }, 350);
+  }
+
+  function updateCounter(dir = 1) {
+    const value = String(state.index + 1).padStart(2, '0');
+    const old = countEl.querySelector('.roll:not(.is-out)');
+    const el = document.createElement('span');
+    el.className = 'roll';
+    el.textContent = value;
+    countEl.append(el);
+    if (!old) return;
+    if (reduced) { old.remove(); return; }
+    old.classList.add('is-out');
+    const up = dir >= 0 ? -1 : 1;
+    const opts = { duration: 450, easing: 'cubic-bezier(.65,0,.35,1)' };
+    old.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${up * 100}%)` }], { ...opts, fill: 'forwards' }).onfinish = () => old.remove();
+    el.animate([{ transform: `translateY(${-up * 100}%)` }, { transform: 'translateY(0)' }], opts);
+  }
+
+  /* ===================================================================
+     DÉCORS FLOTTANTS : explosion des anciens, chute des nouveaux, parallaxe
+     =================================================================== */
+  function spawnFloaters({ intro = false } = {}) {
+    const bw = parseFloat(floatLayer.style.getPropertyValue('--bw')) || 300;
+    for (const f of [...floatLayer.children]) {
+      if (f.dataset.leaving) continue;
+      f.dataset.leaving = '1';
+      if (reduced) { f.remove(); continue; }
+      const x = parseFloat(f.dataset.x) * bw * 0.2;
+      const y = parseFloat(f.dataset.y) * bw * 0.2;
+      f.querySelector('.floater__inner').animate(
+        [{ transform: 'translate(0,0) scale(1)', opacity: 1 }, { transform: `translate(${x}px, ${y}px) scale(0)`, opacity: 0 }],
+        { duration: 300, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }).onfinish = () => f.remove();
+    }
+    const kinds = [...BURGERS[state.index].floaters.slice(0, 3), 'crumbs'];
+    kinds.forEach((kind, k) => {
+      const s = FLOAT_SLOTS[k % FLOAT_SLOTS.length];
+      const f = document.createElement('div');
+      f.className = 'floater';
+      f.dataset.x = String(s.x);
+      f.dataset.y = String(s.y);
+      f.dataset.depth = String(s.depth);
+      f.style.cssText = `--x:${s.x};--y:${s.y};--size:${s.size};--rot:${s.rot}deg;--bob:${4 + k * 0.9}s;--bob-delay:${-k * 1.3}s`;
+      f.innerHTML = `<div class="floater__bob"><div class="floater__inner"><img src="${floaterSrc(kind, s.depth < 0.4)}" alt="" draggable="false"></div></div>`;
+      floatLayer.append(f);
+      if (!reduced) {
+        f.querySelector('.floater__inner').animate(
+          [{ transform: 'translateY(-80px) scale(.9)', opacity: 0 }, { transform: 'translateY(0) scale(1)', opacity: 1 }],
+          { duration: 700, delay: (intro ? 0 : 430) + k * 60, easing: 'cubic-bezier(.34,1.56,.64,1)', fill: 'backwards' });
+      }
+    });
+    applyParallax();
+  }
+
+  // Parallaxe : une seule boucle requestAnimationFrame, interpolation lissée (lerp 0,08)
+  const px = { tx: 0, ty: 0, x: 0, y: 0, raf: 0 };
+  function applyParallax() {
+    for (const f of floatLayer.children) {
+      const amp = 5 + parseFloat(f.dataset.depth) * 20;
+      f.style.transform = `translate3d(${(px.x * amp).toFixed(2)}px, ${(px.y * amp).toFixed(2)}px, 0)`;
+    }
+  }
+  function parallaxTick() {
+    px.raf = 0;
+    px.x += (px.tx - px.x) * 0.08;
+    px.y += (px.ty - px.y) * 0.08;
+    applyParallax();
+    if (Math.abs(px.tx - px.x) > 0.001 || Math.abs(px.ty - px.y) > 0.001) startParallax();
+  }
+  function startParallax() {
+    if (!px.raf && !document.hidden && !reduced) px.raf = requestAnimationFrame(parallaxTick);
+  }
+  function stopParallax() { cancelAnimationFrame(px.raf); px.raf = 0; }
+
+  /* ===================================================================
+     MISE EN PLACE : position du burger principal (décors, halo) selon l'écran
+     =================================================================== */
+  function layout() {
+    const heroBox = hero.getBoundingClientRect();
+    const wheelBox = wheelWrap.getBoundingClientRect();
+    const cx = wheelBox.left + wheelBox.width / 2 - heroBox.left;
+    const cy = wheelBox.top + wheelBox.height / 2 - heroBox.top;
+    const m = new DOMMatrixReadOnly(getComputedStyle(BURGERS[0].slot).transform);
+    const radius = Math.hypot(m.m41, m.m42);
+    const a = (CONFIG.activeAngle * Math.PI) / 180;
+    const bw = BURGERS[0].el.offsetWidth;
+    for (const el of [floatLayer, glow]) {
+      el.style.setProperty('--fx', `${(cx + radius * Math.cos(a)).toFixed(1)}px`);
+      el.style.setProperty('--fy', `${(cy + radius * Math.sin(a)).toFixed(1)}px`);
+      el.style.setProperty('--bw', `${bw}px`);
+    }
+  }
+
+  /* ===================================================================
+     INTERACTIONS
+     =================================================================== */
+  function onPointerDown(e) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (state.isAnimating || state.drag || e.target.closest('button, a')) return;
+    const now = performance.now();
+    state.drag = { id: e.pointerId, x0: e.clientX, dx: 0, moved: false, target: e.target, samples: [{ x: e.clientX, t: now }] };
+    stopAutoplay();
+    askMotionPermission();
+  }
+  function onPointerMove(e) {
+    const d = state.drag;
+    if (!d || e.pointerId !== d.id) return;
+    d.dx = e.clientX - d.x0;
+    if (!d.moved) {
+      if (Math.abs(d.dx) < 6) return;
+      d.moved = true;
+      hero.classList.add('is-dragging');
+      try { hero.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+    }
+    const now = performance.now();
+    d.samples.push({ x: e.clientX, t: now });
+    while (d.samples.length > 2 && now - d.samples[0].t > 100) d.samples.shift();
+    applyRotation(state.rotation + d.dx * CONFIG.dragDegPerPx);
+  }
+  function onPointerUp(e) {
+    const d = state.drag;
+    if (!d || e.pointerId !== d.id) return;
+    state.drag = null;
+    if (!d.moved) {
+      // Simple toucher : sur le burger suivant (en bas à gauche), on y va directement
+      if (e.type === 'pointerup' && d.target.closest('.burger.is-next')) next();
+      return;
+    }
+    const live = state.rotation + d.dx * CONFIG.dragDegPerPx;
+    hero.classList.remove('is-dragging');
+    void hero.offsetWidth; // les transitions reviennent avant l'animation de fin
+    const first = d.samples[0];
+    const last = d.samples[d.samples.length - 1];
+    const v = (last.x - first.x) / Math.max(1, last.t - first.t);
+    const flick = Math.abs(v) > CONFIG.flickVelocity && Math.sign(v) === Math.sign(d.dx);
+    if (e.type === 'pointerup' && (Math.abs(d.dx) > CONFIG.dragThreshold || flick)) {
+      const dir = Math.sign(d.dx);
+      const remaining = Math.abs(state.rotation + dir * STEP - live) / STEP;
+      goTo(state.index + dir, dir, { duration: CONFIG.duration * clamp(remaining, 0.45, 1.15) });
+    } else {
+      // Pas assez loin : la roue revient à sa place
+      state.isAnimating = true;
+      const ms = reduced ? 1 : CONFIG.duration * clamp(Math.abs(live - state.rotation) / STEP, 0.35, 1);
+      setDuration(ms);
+      applyRotation(state.rotation);
+      afterTransition(rotors[1], ms).then(() => { state.isAnimating = false; setDuration(CONFIG.duration); restartAutoplay(); });
+    }
+  }
+
+  function onKey(e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input, textarea, select')) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+  }
+
+  function onWheel(e) {
+    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (Math.abs(delta) < 2) return;
+    e.preventDefault();
+    const now = performance.now();
+    const quiet = now - state.lastWheel > CONFIG.wheelDebounce;
+    state.lastWheel = now; // une molette qui continue (inertie) ne fait qu'un seul changement
+    if (quiet) goTo(state.index + Math.sign(delta), Math.sign(delta));
+  }
+
+  function onMouseMove(e) {
+    if (e.pointerType && e.pointerType !== 'mouse') return;
+    px.tx = clamp((e.clientX / innerWidth - 0.5) * 2, -1, 1);
+    px.ty = clamp((e.clientY / innerHeight - 0.5) * 2, -1, 1);
+    startParallax();
+  }
+  function onTilt(e) {
+    if (e.gamma == null || e.beta == null) return;
+    px.tx = clamp(e.gamma / 25, -1, 1);
+    px.ty = clamp((e.beta - 40) / 25, -1, 1);
+    startParallax();
+  }
+  let motionAsked = false;
+  function askMotionPermission() {
+    // iPhone : l'accès au gyroscope se demande lors d'un geste de l'utilisateur
+    if (motionAsked || typeof DeviceOrientationEvent === 'undefined' || typeof DeviceOrientationEvent.requestPermission !== 'function') return;
+    motionAsked = true;
+    DeviceOrientationEvent.requestPermission().then((r) => { if (r === 'granted') addEventListener('deviceorientation', onTilt); }).catch(() => {});
+  }
+
+  function stopAutoplay() { clearTimeout(state.autoplay); state.autoplay = 0; }
+  function restartAutoplay() {
+    stopAutoplay();
+    if (CONFIG.autoplay && !reduced && !document.hidden) state.autoplay = setTimeout(() => { if (!next()) restartAutoplay(); }, CONFIG.autoplayDelay);
+  }
+
+  function bindEvents() {
+    $('#next').addEventListener('click', next);
+    $('#prev').addEventListener('click', prev);
+    hero.addEventListener('pointerdown', onPointerDown);
+    hero.addEventListener('pointermove', onPointerMove);
+    hero.addEventListener('pointerup', onPointerUp);
+    hero.addEventListener('pointercancel', onPointerUp);
+    hero.addEventListener('lostpointercapture', (e) => { if (state.drag?.moved && e.pointerId === state.drag.id) onPointerUp(e); });
+    hero.addEventListener('wheel', onWheel, { passive: false });
+    addEventListener('keydown', onKey);
+    addEventListener('pointermove', onMouseMove, { passive: true });
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission !== 'function') {
+      addEventListener('deviceorientation', onTilt, { passive: true });
+    }
+    let resizeTimer = 0;
+    new ResizeObserver(() => {
+      layout();
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => bakeAll(), 250);
+    }).observe(hero);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { stopParallax(); stopAutoplay(); } else { startParallax(); restartAutoplay(); }
+    });
+    reduceQuery.addEventListener?.('change', (e) => { reduced = e.matches; if (reduced) stopParallax(); });
+    // Pas de défilement de page, même avec un clavier ou un trackpad
+    addEventListener('scroll', () => { if (scrollY || scrollX) scrollTo(0, 0); }, { passive: true });
+  }
+
+  /* ===================================================================
+     INTRO : fond, roue qui entre en tournant, burger qui se pose, texte en cascade
+     =================================================================== */
+  async function intro() {
+    layout();
+    updateCounter(1);
+    if (reduced) {
+      hero.classList.remove('is-loading');
+      setDuration(1);
+      applyRotation(0);
+      applyStates();
+      renderText();
+      spawnFloaters({ intro: true });
+      state.isAnimating = false;
+      return;
+    }
+    setDuration(1);
+    applyRotation(-25);
+    void hero.offsetWidth;
+    hero.classList.remove('is-loading');
+    hero.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, easing: 'ease-out' });
+    for (const el of [labelEl, titleEl, descEl, tagsEl, actionsEl, controlsEl]) el.style.opacity = '0';
+
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      setDuration(1400);
+      applyRotation(0);
+      applyStates();
+      BURGERS[0].el.querySelector('.burger__inner').animate(
+        [{ transform: 'translateY(-38vh) scale(.92)', opacity: 0 }, { transform: 'translateY(0) scale(1)', opacity: 1 }],
+        { duration: 1000, delay: 420, easing: 'cubic-bezier(.34,1.56,.64,1)', fill: 'backwards' });
+    }));
+
+    await wait(900);
+    for (const el of [labelEl, titleEl, descEl, tagsEl, actionsEl]) el.style.opacity = '';
+    updateText(1, { intro: true });
+    await wait(250);
+    controlsEl.style.opacity = '';
+    controlsEl.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 500, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    spawnFloaters({ intro: true });
+    await wait(700);
+    setDuration(CONFIG.duration);
+    state.isAnimating = false;
+    restartAutoplay();
+  }
+
+  async function init() {
+    buildBurgers();
+    bindEvents();
+    await preload();
+    await intro();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
