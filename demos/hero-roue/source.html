@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Le P’tit Resto 29 · Nos burgers</title>
+<title>Planche des burgers</title>
 <meta name="description" content="La planche des burgers du P’tit Resto 29 : faites tourner pour découvrir nos burgers de la semaine.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -13,6 +13,7 @@
    RÉGLAGES : couleurs du site, tailles, durées et courbes
    ===================================================================== */
 :root {
+  color-scheme: dark;     /* page toujours sombre, comme la salle du restaurant */
   --night: #13110f;
   --night-2: #1f1b18;
   --night-3: #2a2521;
@@ -53,8 +54,7 @@ button { font: inherit; color: inherit; }
 .hero {
   position: relative;
   width: 100%;
-  height: 100vh;
-  height: 100dvh;
+  height: 100%;            /* html et body font 100 % : plein écran, y compris dans un cadre */
   overflow: hidden;
   isolation: isolate;
   background:
@@ -236,7 +236,6 @@ button { font: inherit; color: inherit; }
   border: 1px solid var(--line); border-radius: 50%;
   background: rgba(19, 17, 15, .6); color: var(--cream);
   cursor: pointer;
-  backdrop-filter: blur(6px);
   transition: background-color .2s ease, border-color .2s ease, color .2s ease, transform .2s ease;
 }
 .nav-btn:hover { background: var(--gold); border-color: var(--gold); color: var(--ink); }
