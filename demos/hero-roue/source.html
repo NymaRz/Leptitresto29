@@ -1,0 +1,862 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Le P’tit Resto 29 · Nos burgers</title>
+<meta name="description" content="La planche des burgers du P’tit Resto 29 : faites tourner pour découvrir nos burgers de la semaine.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=DM+Sans:wght@400;500;700&family=Fraunces:ital,opsz,wght@1,9..144,600&display=swap" rel="stylesheet">
+<style>
+/* =====================================================================
+   RÉGLAGES : couleurs du site, tailles, durées et courbes
+   ===================================================================== */
+:root {
+  --night: #13110f;
+  --night-2: #1f1b18;
+  --night-3: #2a2521;
+  --gold: #e8bd4a;
+  --gold-hot: #f3cd62;
+  --gold-2: #d9a62e;
+  --cream: #fffaf3;
+  --cream-2: #f4ede1;
+  --muted: #bdb2a2;
+  --ink: #161412;
+  --line: rgba(255, 250, 243, .18);
+
+  --wheel: 140vmin;          /* diamètre de la planche */
+  --radius: 38vmin;          /* rayon du cercle sur lequel sont posés les burgers */
+  --burger-w: 55vmin;        /* largeur d'un burger */
+  --pad: clamp(20px, 6vw, 96px);
+
+  --dur: 900ms;
+  --ease: cubic-bezier(.65, 0, .15, 1);
+  --bounce: cubic-bezier(.34, 1.56, .64, 1);
+
+  --poster: "Anton", Impact, "Arial Narrow Bold", sans-serif;
+  --display: "Fraunces", Georgia, serif;
+  --body: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: var(--night); }
+body { font-family: var(--body); color: var(--cream); -webkit-font-smoothing: antialiased; }
+img, canvas { display: block; user-select: none; -webkit-user-drag: none; }
+button { font: inherit; color: inherit; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* =====================================================================
+   HERO plein écran : salle sombre et chaude, lumières floues au fond
+   ===================================================================== */
+.hero {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(70% 60% at 72% 42%, rgba(232, 189, 74, .10), transparent 70%),
+    radial-gradient(120% 95% at 30% 40%, var(--night-3) 0%, var(--night) 66%);
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: grab;
+}
+.hero.is-dragging { cursor: grabbing; }
+.hero.is-loading { opacity: 0; }
+
+/* Lumières de salle floues (comme le fond des photos), légère parallaxe */
+.bokeh { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.bokeh span {
+  position: absolute;
+  width: var(--s); height: var(--s);
+  left: var(--x); top: var(--y);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(var(--c), var(--o)) 0%, rgba(var(--c), calc(var(--o) * .45)) 38%, rgba(var(--c), 0) 70%);
+  will-change: transform;
+}
+
+/* =====================================================================
+   LA PLANCHE EN BOIS (photo), éclairage fixe par-dessus
+   ===================================================================== */
+.wheel-wrap {
+  position: absolute; z-index: 1;
+  width: var(--wheel); height: var(--wheel);
+  right: -35vmin; bottom: -45vmin;
+  pointer-events: none;
+}
+/* Ombre portée et épaisseur de la planche (fixes) */
+.wheel__base {
+  position: absolute; inset: 0; border-radius: 50%;
+  box-shadow: 0 1.1vmin 0 #2b1a0e, 0 1.6vmin 0 #1b1009, 0 5vmin 12vmin rgba(0, 0, 0, .75), 0 2vmin 4vmin rgba(0, 0, 0, .6);
+}
+.wheel__wood, .wheel__slots {
+  position: absolute; inset: 0; border-radius: 50%;
+  transform: rotate(0deg);
+  transition: transform var(--dur) var(--ease);
+  will-change: transform;
+}
+.wheel__wood img { width: 100%; height: 100%; border-radius: 50%; }
+/* Lumière chaude venant d'en haut à gauche : reflet doux, chant éclairé, côté opposé dans l'ombre */
+.wheel__light {
+  position: absolute; inset: 0; border-radius: 50%;
+  background:
+    radial-gradient(60% 55% at 34% 26%, rgba(255, 214, 150, .16), transparent 70%),
+    radial-gradient(circle at 50% 50%, transparent 58%, rgba(0, 0, 0, .38) 100%),
+    linear-gradient(135deg, rgba(255, 220, 170, .06), transparent 40%, rgba(0, 0, 0, .28));
+  box-shadow: inset 0 .5vmin .6vmin rgba(255, 220, 170, .22), inset 0 -.6vmin 1vmin rgba(0, 0, 0, .45);
+  pointer-events: none;
+}
+
+.slot {
+  position: absolute; left: 50%; top: 50%; width: 0; height: 0;
+  transform: rotate(var(--a)) translateX(var(--radius)) rotate(calc(-1 * var(--a)));
+}
+/* Le burger se contre-tourne (--counter) pour rester debout, puis prend son état */
+.burger {
+  position: absolute;
+  width: var(--burger-w);
+  aspect-ratio: 400 / 330;
+  left: calc(var(--burger-w) * -.5);
+  top: calc(var(--burger-w) * -.4125);
+  transform: rotate(var(--counter, 0deg)) translateY(var(--lift, 0px)) rotate(var(--tilt, 0deg)) scale(var(--scale, .8));
+  opacity: var(--alpha, 0);
+  transition: transform var(--dur) var(--ease), opacity var(--fade, 400ms) ease;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+.burger.is-active { --scale: 1;   --alpha: 1;   --lift: 0px;  --dim: 0; --fade: calc(var(--dur) * .55); }
+.burger.is-next   { --scale: .8;  --alpha: 1;   --lift: 0px;  --dim: 1; --fade: calc(var(--dur) * .8); pointer-events: auto; cursor: pointer; }
+.burger.is-gone   { --scale: .88; --alpha: 0;   --lift: -8vh; --dim: 0; --fade: calc(var(--dur) * .45); }
+.burger.is-hidden { --scale: .78; --alpha: 0;   --lift: 0px;  --dim: 1; --fade: calc(var(--dur) * .4); }
+@media (hover: hover) { .burger.is-next:hover { --dim: .7; } }
+.burger__inner { position: absolute; inset: 0; }
+/* Deux toiles préparées au chargement : nette (ombre de contact) et en retrait (floue, sombre) */
+.burger__img { position: absolute; left: -15%; top: -6%; width: 130%; height: 136%; will-change: opacity; transition: opacity var(--dur) var(--ease); }
+.burger__img--sharp { opacity: calc(1 - var(--dim, 1)); }
+.burger__img--dim   { opacity: var(--dim, 1); }
+
+.hero.is-dragging .wheel__wood,
+.hero.is-dragging .wheel__slots,
+.hero.is-dragging .burger { transition: none !important; }
+
+
+/* =====================================================================
+   TEXTE (à gauche), style du site : titre affiche Anton, accent italique or
+   ===================================================================== */
+.copy {
+  position: absolute; z-index: 4;
+  left: var(--pad); top: 50%;
+  width: min(640px, max(300px, calc(100vw - 77vmin - var(--pad))));
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.copy a, .copy button { pointer-events: auto; }
+.label {
+  display: flex; align-items: center; gap: 12px;
+  margin: 0 0 14px;
+  color: var(--gold);
+  font-size: 12px; font-weight: 700; letter-spacing: .3em; text-transform: uppercase;
+}
+.label::before { content: ""; width: 28px; height: 2px; background: currentColor; }
+.title { margin: 0 0 18px; line-height: .9; }
+.title__pre {
+  display: block;
+  margin: 0 0 .12em .04em;
+  font-family: var(--display); font-style: italic; font-weight: 600;
+  font-size: clamp(24px, 2.8vw, 42px); line-height: 1;
+  color: var(--gold);
+}
+.title__main {
+  display: block;
+  font-family: var(--poster); font-weight: 400;
+  font-size: clamp(56px, 8.4vw, 132px);
+  letter-spacing: .005em;
+  text-transform: uppercase;
+  min-height: .9em;
+}
+.title .char {
+  display: inline-block;
+  background: linear-gradient(180deg, var(--cream) 35%, #e6d8c0 100%);
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent;
+  will-change: transform, opacity;
+}
+.desc {
+  max-width: 40ch;
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: clamp(15px, 1.2vw, 18px);
+  line-height: 1.5;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.tags { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 28px; padding: 0; list-style: none; }
+.tags li {
+  padding: 6px 12px;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: rgba(255, 250, 243, .05);
+  font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--cream-2);
+}
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; }
+.cta {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 14px 22px;
+  border: 2px solid var(--ink); border-radius: 999px;
+  background: var(--gold); color: var(--ink);
+  font-weight: 700; font-size: 16px; text-decoration: none; white-space: nowrap;
+  box-shadow: 0 0 0 1px rgba(232, 189, 74, .35), 0 12px 32px rgba(232, 189, 74, .22);
+  transition: background-color .2s ease, transform .2s ease, box-shadow .2s ease;
+}
+.cta:hover { background: var(--gold-hot); transform: translateY(-2px); box-shadow: 0 0 0 1px rgba(232, 189, 74, .5), 0 16px 36px rgba(232, 189, 74, .32); }
+.cta__sep { opacity: .55; }
+.more {
+  color: var(--muted); font-size: 14px; font-weight: 500; text-decoration: none;
+  border-bottom: 1px solid rgba(189, 178, 162, .4); padding-bottom: 2px;
+  transition: color .2s ease, border-color .2s ease;
+}
+.more:hover { color: var(--cream); border-color: var(--gold); }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 6px; }
+
+/* =====================================================================
+   COMMANDES (en bas à gauche)
+   ===================================================================== */
+.controls {
+  position: absolute; z-index: 5;
+  left: var(--pad); bottom: max(clamp(18px, 5vh, 48px), env(safe-area-inset-bottom));
+  display: flex; align-items: center; gap: 12px;
+}
+.nav-btn {
+  display: grid; place-items: center;
+  width: 44px; height: 44px; padding: 0;
+  border: 1px solid var(--line); border-radius: 50%;
+  background: rgba(19, 17, 15, .6); color: var(--cream);
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: background-color .2s ease, border-color .2s ease, color .2s ease, transform .2s ease;
+}
+.nav-btn:hover { background: var(--gold); border-color: var(--gold); color: var(--ink); }
+.nav-btn:active { transform: scale(.94); }
+.counter { display: flex; align-items: center; margin: 0 6px 0 8px; font-family: var(--mono); font-size: 14px; color: var(--cream); }
+.counter__now { position: relative; display: inline-block; width: 2ch; height: 1.25em; overflow: hidden; color: var(--gold); }
+.counter__now .roll { position: absolute; left: 0; top: 0; line-height: 1.25em; }
+.counter__total { color: var(--muted); }
+.hint { display: flex; align-items: center; gap: 8px; margin: 0 0 0 6px; color: var(--muted); font-size: 12px; letter-spacing: .04em; }
+.hint .touch { display: none; }
+@media (hover: none) { .hint .mouse { display: none; } .hint .touch { display: block; } }
+
+.grain {
+  position: absolute; inset: 0; z-index: 6; pointer-events: none; opacity: .07;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* =====================================================================
+   ÉCRANS
+   ===================================================================== */
+@media (max-width: 1180px) and (min-aspect-ratio: 4/5) {
+  .title__main { font-size: clamp(48px, 7vw, 132px); }
+}
+@media (max-aspect-ratio: 4/5) {
+  :root { --burger-w: 72vmin; --radius: 42vmin; --wheel: 150vmin; }
+  .wheel-wrap { right: -48vmin; bottom: -40vmin; }
+  .copy { top: max(28px, calc(env(safe-area-inset-top) + 18px)); right: var(--pad); width: auto; transform: none; }
+  .label { margin-bottom: 10px; }
+  .title { margin-bottom: 12px; }
+  .title__main { font-size: clamp(48px, 15vw, 96px); }
+  .desc { margin-bottom: 14px; }
+  .tags { margin-bottom: 18px; }
+  .hint { display: none; }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  .label { margin-bottom: 6px; }
+  .title { margin-bottom: 8px; }
+  .title__pre { font-size: 20px; }
+  .title__main { font-size: clamp(34px, 12vh, 62px); }
+  .desc { -webkit-line-clamp: 1; margin-bottom: 10px; font-size: 14px; }
+  .tags { margin-bottom: 12px; }
+  .more, .hint { display: none; }
+  .cta { padding: 10px 16px; font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cta, .nav-btn, .more { transition: none; }
+}
+</style>
+</head>
+<body>
+<main class="hero is-loading" id="hero" aria-roledescription="carrousel" aria-label="Nos burgers de la semaine">
+  <div class="bokeh" id="bokeh" aria-hidden="true"></div>
+
+  <div class="wheel-wrap" id="wheel" aria-hidden="true">
+    <div class="wheel__base"></div>
+    <div class="wheel__wood" id="wood"><img src="{{planche}}" alt="" draggable="false"></div>
+    <div class="wheel__light"></div>
+    <div class="wheel__slots" id="slots"></div>
+  </div>
+
+  <section class="copy" aria-label="Burger sélectionné">
+    <p class="label" id="label">Burger de la semaine</p>
+    <h1 class="title" id="title" aria-live="polite"></h1>
+    <p class="desc" id="desc"></p>
+    <ul class="tags" id="tags" aria-label="Ingrédients phares"></ul>
+    <div class="actions" id="actions">
+      <a class="cta" id="cta" href="#"><span>Je le commande</span><span class="cta__sep" aria-hidden="true">•</span><span id="price"></span></a>
+      <a class="more" id="more" href="#" target="_blank" rel="noopener">Ingrédients &amp; allergènes <span aria-hidden="true">↗</span></a>
+    </div>
+  </section>
+
+  <nav class="controls" id="controls" aria-label="Choisir un burger">
+    <button class="nav-btn" id="prev" type="button" aria-label="Burger précédent">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+    </button>
+    <button class="nav-btn" id="next" type="button" aria-label="Burger suivant">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    </button>
+    <p class="counter" aria-hidden="true"><span class="counter__now" id="count"></span><span class="counter__total">&nbsp;/&nbsp;<span id="total"></span></span></p>
+    <p class="hint">
+      <svg class="mouse" width="14" height="20" viewBox="0 0 14 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x=".7" y=".7" width="12.6" height="18.6" rx="6.3"/><path d="M7 4.5v3" stroke-linecap="round"/></svg>
+      <svg class="touch" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11V5a2 2 0 0 1 4 0v6"/><path d="M13 9.5a2 2 0 0 1 4 0V11a2 2 0 0 1 4 0v3a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3.4L4.3 14a2 2 0 0 1 3.4-2L9 14"/></svg>
+      <span>Glisser pour parcourir</span>
+    </p>
+  </nav>
+
+  <div class="grain" aria-hidden="true"></div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ===================================================================
+     RÉGLAGES
+     =================================================================== */
+  const CONFIG = {
+    activeAngle: 240,        // position du burger principal sur la planche (degrés, sens horaire depuis la droite)
+    duration: 900,
+    dragDegPerPx: 0.15,
+    dragThreshold: 80,
+    flickVelocity: 0.45,
+    wheelDebounce: 900,
+    autoplay: false,
+    autoplayDelay: 6000,
+    orderUrl: 'https://leptitresto29.nymarz.workers.dev/#commander',
+    allergensUrl: 'https://leptitresto29.nymarz.workers.dev/#carte',
+  };
+
+  /* ===================================================================
+     DONNÉES : les burgers de la semaine (photos du restaurant, détourées)
+     =================================================================== */
+  const BURGERS = [
+    {
+      id: 'groblochon', label: 'Burger de la semaine', pre: 'le', main: 'Groblochon', name: 'Le Groblochon',
+      description: 'Crème poivrée, crousti de pommes de terre, oignons et poitrine, reblochon. Viande au choix.',
+      ingredients: ['Reblochon', 'Poitrine', 'Crousti de pommes de terre'],
+      price: 11.5, image: '{{groblochon}}', tilt: -2,
+    },
+    {
+      id: 'smash', label: 'Burger de la semaine', pre: 'le p’tit', main: 'Smash', name: 'Le P’tit Smash',
+      description: 'Steak smashé de 120 g, oignons rosés infusés sur le steak, cheddar et cornichons pickles.',
+      ingredients: ['Smashé 120 g', 'Cheddar', 'Pickles'],
+      price: 11.5, image: '{{smash}}', tilt: 2,
+    },
+    {
+      id: 'ambert', label: 'Burger de la semaine', pre: 'le burger d’', main: 'Ambert', name: 'Le Burger d’Ambert',
+      description: 'Crème poivrée, fourme d’Ambert, oignons caramélisés et salade verte. Viande au choix.',
+      ingredients: ['Fourme d’Ambert', 'Oignons caramélisés', 'Crème poivrée'],
+      price: 11.5, image: '{{ambert}}', tilt: -1,
+    },
+    {
+      id: 'berny', label: 'Burger de la semaine', pre: 'le', main: 'Berny', name: 'Le Berny',
+      description: 'Cheddar, poitrine fumée, oignons frits, pickles de cornichons et mayonnaise béarnaise au curry.',
+      ingredients: ['Poitrine fumée', 'Oignons frits', 'Béarnaise curry'],
+      price: 11.5, image: '{{berny}}', tilt: 2,
+    },
+  ];
+
+  /* Lumières floues du fond : position (%), taille (vmin), couleur, opacité, profondeur (parallaxe) */
+  const BOKEH = [
+    [6, 8, 22, '232,189,74', .22, .8], [18, 64, 14, '255,170,90', .16, .5], [30, 18, 9, '255,214,150', .2, .3],
+    [44, 4, 16, '232,189,74', .12, .6], [58, 12, 26, '255,150,70', .1, .9], [82, 6, 12, '255,214,150', .18, .4],
+    [70, 30, 8, '255,190,110', .16, .25], [12, 34, 7, '255,214,150', .22, .2],
+  ];
+
+  const N = BURGERS.length;
+  const STEP = 360 / N;
+  const reduceQuery = matchMedia('(prefers-reduced-motion: reduce)');
+  let reduced = reduceQuery.matches;
+  const state = { index: 0, rotation: 0, isAnimating: true, lastWheel: 0, drag: null, autoplay: 0, swapTimer: 0 };
+  let textAnims = [];
+
+  const $ = (sel) => document.querySelector(sel);
+  const hero = $('#hero');
+  const wheelWrap = $('#wheel');
+  const rotors = [$('#wood'), $('#slots')];
+  const slotsEl = $('#slots');
+  const bokehEl = $('#bokeh');
+  const titleEl = $('#title');
+  const labelEl = $('#label');
+  const descEl = $('#desc');
+  const tagsEl = $('#tags');
+  const actionsEl = $('#actions');
+  const priceEl = $('#price');
+  const countEl = $('#count');
+  const controlsEl = $('#controls');
+
+  const mod = (n, m) => ((n % m) + m) % m;
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const euro = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
+
+  /* ===================================================================
+     CONSTRUCTION
+     =================================================================== */
+  function buildBurgers() {
+    slotsEl.innerHTML = '';
+    BURGERS.forEach((b, i) => {
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      // Ordre inverse au sens de rotation : le burger suivant attend en bas à gauche de la planche.
+      slot.style.setProperty('--a', `${CONFIG.activeAngle - i * STEP}deg`);
+      const el = document.createElement('div');
+      el.className = 'burger is-hidden';
+      el.dataset.index = String(i);
+      el.style.setProperty('--tilt', `${b.tilt || 0}deg`);
+      el.innerHTML = '<div class="burger__inner"></div>';
+      slot.append(el);
+      slotsEl.append(slot);
+      b.el = el;
+      b.slot = slot;
+    });
+    $('#total').textContent = String(N).padStart(2, '0');
+    $('#more').href = CONFIG.allergensUrl;
+    bokehEl.innerHTML = BOKEH.map(([x, y, s, c, o, d]) => `<span data-depth="${d}" style="--x:${x}%;--y:${y}%;--s:${s}vmin;--c:${c};--o:${o}"></span>`).join('');
+  }
+
+
+  function loadImage(src) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => (img.decode ? img.decode().catch(() => {}) : Promise.resolve()).then(() => resolve(img.naturalWidth > 0 ? img : null));
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  async function preload() {
+    await Promise.all([
+      ...BURGERS.map(async (b) => { b.img = await loadImage(b.image); }),
+      loadImage(rotors[0].querySelector('img').src),
+    ]);
+    bakeAll();
+    await Promise.race([document.fonts?.ready, wait(2500)]);
+  }
+
+  /**
+   * « Cuisson » des burgers au chargement : ombre de contact sur la planche (version nette) et version
+   * en retrait, floue et sombre. Pendant la rotation, seules la position et l'opacité changent.
+   */
+  let bakedWidth = 0;
+  function bake(img, W, kind) {
+    const H = Math.round(W * 0.825);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(W * 1.3);
+    canvas.height = Math.round(H * 1.36);
+    canvas.className = `burger__img burger__img--${kind}`;
+    const ctx = canvas.getContext('2d');
+    const fit = Math.min(W / img.naturalWidth, H / img.naturalHeight);
+    const dw = img.naturalWidth * fit;
+    const dh = img.naturalHeight * fit;
+    const dx = W * 0.15 + (W - dw) / 2;
+    const dy = H * 0.06 + (H - dh);           // posé : le bas du burger est sur la ligne de la planche
+    const cx = dx + dw / 2;
+    const base = dy + dh * 0.985;
+    // Ombre de contact : large et douce, puis serrée et dense sous le pain
+    const blob = (rx, ry, stops) => {
+      ctx.save();
+      ctx.translate(cx, base);
+      ctx.scale(1, ry / rx);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+      stops.forEach(([o, c]) => g.addColorStop(o, c));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+    blob(dw * 0.64, dw * 0.1, [[0, 'rgba(0,0,0,.55)'], [0.55, 'rgba(0,0,0,.25)'], [1, 'rgba(0,0,0,0)']]);
+    blob(dw * 0.47, dw * 0.045, [[0, 'rgba(0,0,0,.85)'], [0.7, 'rgba(0,0,0,.5)'], [1, 'rgba(0,0,0,0)']]);
+    let source = img;
+    if (kind === 'dim') {
+      const small = document.createElement('canvas');
+      small.width = Math.max(1, Math.round(dw / 3));
+      small.height = Math.max(1, Math.round(dh / 3));
+      small.getContext('2d').drawImage(img, 0, 0, small.width, small.height);
+      source = small;
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, dx, dy, dw, dh);
+    if (kind === 'dim') {
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillStyle = 'rgba(0,0,0,.42)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    return canvas;
+  }
+  function bakeAll(force = false) {
+    const css = BURGERS[0].el.offsetWidth || 400;
+    const W = Math.round(clamp(css * Math.min(devicePixelRatio || 1, 2), 360, 1000));
+    if (!force && bakedWidth && Math.abs(W - bakedWidth) / bakedWidth < 0.25) return;
+    bakedWidth = W;
+    for (const b of BURGERS) {
+      if (!b.img) continue;
+      b.el.querySelector('.burger__inner').replaceChildren(bake(b.img, W, 'sharp'), bake(b.img, Math.round(W * 0.5), 'dim'));
+    }
+  }
+
+  /* ===================================================================
+     PLANCHE : rotation cumulée et états des burgers
+     =================================================================== */
+  function setDuration(ms) { hero.style.setProperty('--dur', `${Math.max(1, Math.round(ms))}ms`); }
+
+  function applyRotation(deg) {
+    for (const r of rotors) r.style.transform = `rotate(${deg}deg)`;
+    for (const b of BURGERS) b.el.style.setProperty('--counter', `${-deg}deg`);
+  }
+
+  function applyStates() {
+    BURGERS.forEach((b, i) => {
+      const rel = mod(i - state.index, N);
+      const cls = rel === 0 ? 'is-active' : rel === 1 ? 'is-next' : rel === N - 1 ? 'is-gone' : 'is-hidden';
+      b.el.className = `burger ${cls}`;
+    });
+  }
+
+  function afterTransition(el, ms) {
+    return new Promise((resolve) => {
+      let done = false;
+      const end = (e) => {
+        if (done || (e && (e.target !== el || e.propertyName !== 'transform'))) return;
+        done = true;
+        el.removeEventListener('transitionend', end);
+        clearTimeout(timer);
+        resolve();
+      };
+      el.addEventListener('transitionend', end);
+      const timer = setTimeout(() => end(), ms + 120);
+    });
+  }
+
+  function popActive() {
+    if (reduced) return;
+    BURGERS[state.index].el.querySelector('.burger__inner').animate(
+      [{ transform: 'scale(1)' }, { transform: 'scale(1.03)' }, { transform: 'scale(1)' }],
+      { duration: 400, easing: 'ease-out' });
+  }
+
+  /**
+   * Va au burger « index ». direction : +1 (suivant) ou -1 (précédent).
+   * Suivant : la planche tourne dans le sens des aiguilles d'une montre, le burger d'en bas à gauche
+   * monte à la place principale et l'ancien part vers le haut. Rotation cumulée, jamais remise à zéro.
+   */
+  function goTo(index, direction, options = {}) {
+    const target = mod(index, N);
+    if (state.isAnimating || state.drag || target === state.index) return false;
+    const dir = direction || (mod(target - state.index, N) <= N / 2 ? 1 : -1);
+    const steps = dir > 0 ? mod(target - state.index, N) : mod(state.index - target, N);
+    state.isAnimating = true;
+    state.rotation += dir * steps * STEP;
+    state.index = target;
+    const ms = reduced ? 1 : options.duration || CONFIG.duration * (steps > 1 ? 1.25 : 1);
+    setDuration(ms);
+    applyRotation(state.rotation);
+    applyStates();
+    updateText(dir);
+    updateCounter(dir);
+    afterTransition(rotors[1], ms).then(() => {
+      state.isAnimating = false;
+      setDuration(CONFIG.duration);
+      popActive();
+      restartAutoplay();
+    });
+    return true;
+  }
+  const next = () => goTo(state.index + 1, 1);
+  const prev = () => goTo(state.index - 1, -1);
+
+  /* ===================================================================
+     TEXTE
+     =================================================================== */
+  function renderText() {
+    const b = BURGERS[state.index];
+    labelEl.textContent = b.label;
+    titleEl.innerHTML = `<span class="sr-only">${esc(b.name)}</span><span aria-hidden="true"><span class="title__pre">${esc(b.pre)}</span><span class="title__main">${[...b.main].map((c) => `<span class="char">${esc(c)}</span>`).join('')}</span></span>`;
+    descEl.textContent = b.description;
+    tagsEl.innerHTML = b.ingredients.slice(0, 3).map((t) => `<li>${esc(t)}</li>`).join('');
+    priceEl.textContent = euro.format(b.price);
+    const cta = $('#cta');
+    cta.href = CONFIG.orderUrl;
+    cta.setAttribute('aria-label', `Commander ${b.name}, ${euro.format(b.price)}`);
+  }
+
+  function animateTextIn(startDelay = 0) {
+    if (reduced) return;
+    const pre = titleEl.querySelector('.title__pre');
+    const chars = [...titleEl.querySelectorAll('.char')];
+    textAnims.push(pre.animate([{ transform: 'translateY(14px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }],
+      { duration: 500, delay: startDelay, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }));
+    chars.forEach((c, k) => textAnims.push(c.animate(
+      [{ transform: 'translateY(30px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }],
+      { duration: 560, delay: startDelay + 60 + k * 30, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' })));
+    const after = startDelay + Math.min(chars.length * 30, 300);
+    [labelEl, descEl, tagsEl, actionsEl].forEach((el, k) => textAnims.push(el.animate(
+      [{ transform: 'translateY(12px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }],
+      { duration: 500, delay: (k === 0 ? startDelay : after) + k * 80, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' })));
+  }
+
+  function updateText(dir, { intro = false } = {}) {
+    clearTimeout(state.swapTimer);
+    textAnims.forEach((a) => a.cancel());
+    textAnims = [];
+    if (intro || reduced) { renderText(); animateTextIn(0); return; }
+    const outs = [];
+    const pre = titleEl.querySelector('.title__pre');
+    if (pre) outs.push(pre.animate([{ transform: 'translateY(0)', opacity: 1 }, { transform: 'translateY(-14px)', opacity: 0 }], { duration: 260, easing: 'ease-in', fill: 'forwards' }));
+    [...titleEl.querySelectorAll('.char')].forEach((c, k) => outs.push(c.animate(
+      [{ transform: 'translateY(0)', opacity: 1 }, { transform: 'translateY(-20px)', opacity: 0 }],
+      { duration: 300, delay: k * 20, easing: 'cubic-bezier(.5,0,.9,.4)', fill: 'forwards' })));
+    [labelEl, descEl, tagsEl, actionsEl].forEach((el, k) => outs.push(el.animate(
+      [{ transform: 'translateY(0)', opacity: 1 }, { transform: 'translateY(-12px)', opacity: 0 }],
+      { duration: 240, delay: k * 50, easing: 'ease-in', fill: 'forwards' })));
+    textAnims.push(...outs);
+    state.swapTimer = setTimeout(() => {
+      outs.forEach((a) => a.cancel());
+      textAnims = [];
+      renderText();
+      animateTextIn(0);
+    }, 350);
+  }
+
+  function updateCounter(dir = 1) {
+    const value = String(state.index + 1).padStart(2, '0');
+    const old = countEl.querySelector('.roll:not(.is-out)');
+    const el = document.createElement('span');
+    el.className = 'roll';
+    el.textContent = value;
+    countEl.append(el);
+    if (!old) return;
+    if (reduced) { old.remove(); return; }
+    old.classList.add('is-out');
+    const up = dir >= 0 ? -1 : 1;
+    const opts = { duration: 450, easing: 'cubic-bezier(.65,0,.35,1)' };
+    old.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${up * 100}%)` }], { ...opts, fill: 'forwards' }).onfinish = () => old.remove();
+    el.animate([{ transform: `translateY(${-up * 100}%)` }, { transform: 'translateY(0)' }], opts);
+  }
+
+  /* ===================================================================
+     AMBIANCE : lumières floues de la salle, en parallaxe
+     =================================================================== */
+  const px = { tx: 0, ty: 0, x: 0, y: 0, raf: 0 };
+  function applyParallax() {
+    for (const s of bokehEl.children) {
+      const amp = 6 + parseFloat(s.dataset.depth) * 30;
+      s.style.transform = `translate3d(${(-px.x * amp).toFixed(2)}px, ${(-px.y * amp).toFixed(2)}px, 0)`;
+    }
+  }
+  function parallaxTick() {
+    px.raf = 0;
+    px.x += (px.tx - px.x) * 0.08;
+    px.y += (px.ty - px.y) * 0.08;
+    applyParallax();
+    if (Math.abs(px.tx - px.x) > 0.001 || Math.abs(px.ty - px.y) > 0.001) startParallax();
+  }
+  function startParallax() { if (!px.raf && !document.hidden && !reduced) px.raf = requestAnimationFrame(parallaxTick); }
+  function stopParallax() { cancelAnimationFrame(px.raf); px.raf = 0; }
+
+  function layout() {
+    const heroBox = hero.getBoundingClientRect();
+    const wheelBox = wheelWrap.getBoundingClientRect();
+    const cx = wheelBox.left + wheelBox.width / 2 - heroBox.left;
+    const cy = wheelBox.top + wheelBox.height / 2 - heroBox.top;
+    const m = new DOMMatrixReadOnly(getComputedStyle(BURGERS[0].slot).transform);
+    const radius = Math.hypot(m.m41, m.m42);
+    const a = (CONFIG.activeAngle * Math.PI) / 180;
+    hero.style.setProperty('--fx', `${(cx + radius * Math.cos(a)).toFixed(1)}px`);
+    hero.style.setProperty('--fy', `${(cy + radius * Math.sin(a)).toFixed(1)}px`);
+  }
+
+  /* ===================================================================
+     INTERACTIONS
+     =================================================================== */
+  function onPointerDown(e) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (state.isAnimating || state.drag || e.target.closest('button, a')) return;
+    const now = performance.now();
+    state.drag = { id: e.pointerId, x0: e.clientX, dx: 0, moved: false, target: e.target, samples: [{ x: e.clientX, t: now }] };
+    stopAutoplay();
+    askMotionPermission();
+  }
+  function onPointerMove(e) {
+    const d = state.drag;
+    if (!d || e.pointerId !== d.id) return;
+    d.dx = e.clientX - d.x0;
+    if (!d.moved) {
+      if (Math.abs(d.dx) < 6) return;
+      d.moved = true;
+      hero.classList.add('is-dragging');
+      try { hero.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+    }
+    const now = performance.now();
+    d.samples.push({ x: e.clientX, t: now });
+    while (d.samples.length > 2 && now - d.samples[0].t > 100) d.samples.shift();
+    applyRotation(state.rotation + d.dx * CONFIG.dragDegPerPx);
+  }
+  function onPointerUp(e) {
+    const d = state.drag;
+    if (!d || e.pointerId !== d.id) return;
+    state.drag = null;
+    if (!d.moved) {
+      if (e.type === 'pointerup' && d.target.closest('.burger.is-next')) next();
+      return;
+    }
+    const live = state.rotation + d.dx * CONFIG.dragDegPerPx;
+    hero.classList.remove('is-dragging');
+    void hero.offsetWidth;
+    const first = d.samples[0];
+    const last = d.samples[d.samples.length - 1];
+    const v = (last.x - first.x) / Math.max(1, last.t - first.t);
+    const flick = Math.abs(v) > CONFIG.flickVelocity && Math.sign(v) === Math.sign(d.dx);
+    if (e.type === 'pointerup' && (Math.abs(d.dx) > CONFIG.dragThreshold || flick)) {
+      const dir = Math.sign(d.dx);
+      const remaining = Math.abs(state.rotation + dir * STEP - live) / STEP;
+      goTo(state.index + dir, dir, { duration: CONFIG.duration * clamp(remaining, 0.45, 1.15) });
+    } else {
+      state.isAnimating = true;
+      const ms = reduced ? 1 : CONFIG.duration * clamp(Math.abs(live - state.rotation) / STEP, 0.35, 1);
+      setDuration(ms);
+      applyRotation(state.rotation);
+      afterTransition(rotors[1], ms).then(() => { state.isAnimating = false; setDuration(CONFIG.duration); restartAutoplay(); });
+    }
+  }
+  function onKey(e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input, textarea, select')) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+  }
+  function onWheel(e) {
+    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (Math.abs(delta) < 2) return;
+    e.preventDefault();
+    const now = performance.now();
+    const quiet = now - state.lastWheel > CONFIG.wheelDebounce;
+    state.lastWheel = now;
+    if (quiet) goTo(state.index + Math.sign(delta), Math.sign(delta));
+  }
+  function onMouseMove(e) {
+    if (e.pointerType && e.pointerType !== 'mouse') return;
+    px.tx = clamp((e.clientX / innerWidth - 0.5) * 2, -1, 1);
+    px.ty = clamp((e.clientY / innerHeight - 0.5) * 2, -1, 1);
+    startParallax();
+  }
+  function onTilt(e) {
+    if (e.gamma == null || e.beta == null) return;
+    px.tx = clamp(e.gamma / 25, -1, 1);
+    px.ty = clamp((e.beta - 40) / 25, -1, 1);
+    startParallax();
+  }
+  let motionAsked = false;
+  function askMotionPermission() {
+    if (motionAsked || typeof DeviceOrientationEvent === 'undefined' || typeof DeviceOrientationEvent.requestPermission !== 'function') return;
+    motionAsked = true;
+    DeviceOrientationEvent.requestPermission().then((r) => { if (r === 'granted') addEventListener('deviceorientation', onTilt); }).catch(() => {});
+  }
+  function stopAutoplay() { clearTimeout(state.autoplay); state.autoplay = 0; }
+  function restartAutoplay() {
+    stopAutoplay();
+    if (CONFIG.autoplay && !reduced && !document.hidden) state.autoplay = setTimeout(() => { if (!next()) restartAutoplay(); }, CONFIG.autoplayDelay);
+  }
+
+  function bindEvents() {
+    $('#next').addEventListener('click', next);
+    $('#prev').addEventListener('click', prev);
+    hero.addEventListener('pointerdown', onPointerDown);
+    hero.addEventListener('pointermove', onPointerMove);
+    hero.addEventListener('pointerup', onPointerUp);
+    hero.addEventListener('pointercancel', onPointerUp);
+    hero.addEventListener('lostpointercapture', (e) => { if (state.drag?.moved && e.pointerId === state.drag.id) onPointerUp(e); });
+    hero.addEventListener('wheel', onWheel, { passive: false });
+    addEventListener('keydown', onKey);
+    addEventListener('pointermove', onMouseMove, { passive: true });
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission !== 'function') {
+      addEventListener('deviceorientation', onTilt, { passive: true });
+    }
+    let resizeTimer = 0;
+    new ResizeObserver(() => {
+      layout();
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => bakeAll(), 250);
+    }).observe(hero);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { stopParallax(); stopAutoplay(); } else { startParallax(); restartAutoplay(); }
+    });
+    reduceQuery.addEventListener?.('change', (e) => { reduced = e.matches; if (reduced) stopParallax(); });
+    addEventListener('scroll', () => { if (scrollY || scrollX) scrollTo(0, 0); }, { passive: true });
+  }
+
+  /* ===================================================================
+     INTRO : salle qui s'allume, planche qui entre en tournant, burger qui se pose, texte en cascade
+     =================================================================== */
+  async function intro() {
+    layout();
+    updateCounter(1);
+    if (reduced) {
+      hero.classList.remove('is-loading');
+      setDuration(1);
+      applyRotation(0);
+      applyStates();
+      renderText();
+      state.isAnimating = false;
+      return;
+    }
+    setDuration(1);
+    applyRotation(-25);
+    void hero.offsetWidth;
+    hero.classList.remove('is-loading');
+    hero.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700, easing: 'ease-out' });
+    for (const el of [labelEl, titleEl, descEl, tagsEl, actionsEl, controlsEl]) el.style.opacity = '0';
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      setDuration(1400);
+      applyRotation(0);
+      applyStates();
+      BURGERS[0].el.querySelector('.burger__inner').animate(
+        [{ transform: 'translateY(-38vh) scale(.94)', opacity: 0 }, { transform: 'translateY(0) scale(1)', opacity: 1 }],
+        { duration: 1000, delay: 420, easing: 'cubic-bezier(.34,1.4,.64,1)', fill: 'backwards' });
+    }));
+    await wait(900);
+    for (const el of [labelEl, titleEl, descEl, tagsEl, actionsEl]) el.style.opacity = '';
+    updateText(1, { intro: true });
+    await wait(250);
+    controlsEl.style.opacity = '';
+    controlsEl.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 500, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    await wait(700);
+    setDuration(CONFIG.duration);
+    state.isAnimating = false;
+    restartAutoplay();
+  }
+
+  async function init() {
+    buildBurgers();
+    bindEvents();
+    await preload();
+    await intro();
+  }
+  init();
+})();
+</script>
+</body>
+</html>
