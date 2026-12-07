@@ -12,7 +12,6 @@ const BASKET_KEY = 'pr29_panier';
 const order = { basket: new Map(), gourmand: new Set(), group: null, date: '', time: '', slots: undefined, restored: false, requestId: null };
 const booking = { guests: 2, date: '', time: '', slots: undefined, requestId: null };
 let menuGroup = null;
-let menuQuery = '';
 let carouselIndex = 0;
 let carouselTimer = null;
 let liveTimer = null;
@@ -24,7 +23,6 @@ const mapsHref = () => 'https://www.google.com/maps/search/?api=1&query=' + enco
 const canBook = () => state.user?.role === 'customer' && state.user.verified;
 const isAdmin = () => state.user?.role === 'admin';
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const normalize = (value) => String(value || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const weeklyProduct = () => state.products.find((p) => p.slug === 'burger-semaine');
 
 // Panier conservé sur l'appareil : un rechargement de page ne le vide pas.
@@ -286,11 +284,6 @@ function weeklyLine(p) {
   return `<p>Cette semaine : <strong class="dish__weekly-name">${esc(wk.name)}</strong>.</p>
     <a class="dish__weekly" href="/#top" data-planche-show="${esc(wk.id)}"><img src="${esc(safeImage(wk.image))}" alt="" width="44" height="36" loading="lazy" decoding="async"><span>Voir sur la planche</span>${icon('up', 16)}</a>`;
 }
-// Texte cherché : le burger de la semaine se trouve aussi par ses ingrédients du moment.
-function searchText(p) {
-  const wk = p.slug === 'burger-semaine' ? weeklyBoard() : null;
-  return `${p.name} ${p.description}${wk ? ` ${wk.name} ${wk.description || ''} ${(wk.tags || []).join(' ')}` : ''}`;
-}
 
 function dishHtml(p, gourmand) {
   const photo = p.image || isAdmin();
@@ -310,14 +303,6 @@ function menuPanel(group) {
     ${group.gourmand ? gourmandNote() : ''}`;
 }
 
-function searchPanel(query) {
-  const q = normalize(query);
-  const hits = menuGroups().flatMap((g) => g.products.filter((p) => normalize(searchText(p)).includes(q)).map((p) => ({ p, g })));
-  if (!hits.length) return `<div class="menu__empty">${icon('search', 28)}<p>Aucun produit ne correspond à « ${esc(query)} ».</p><button type="button" class="btn btn--outline-light btn--sm" data-clear-search>Effacer la recherche</button></div>`;
-  return `<div class="menu__head"><h3>${hits.length} résultat${hits.length > 1 ? 's' : ''}</h3><span>pour « ${esc(query)} »</span></div>
-    <div class="dishes">${hits.map(({ p, g }) => dishHtml(p, g.gourmand)).join('')}</div>`;
-}
-
 function tabs(groups, current, attr, label) {
   return `<div class="tabs" role="tablist" aria-label="${esc(label)}">${groups.map((g) => `<button type="button" role="tab" class="tab" ${attr}="${g.id}" aria-selected="${g.id === current}">${esc(g.title)}<span class="tab__count">${g.products.length}</span></button>`).join('')}</div>`;
 }
@@ -328,15 +313,11 @@ function carte() {
   if (!groups.some((g) => g.id === menuGroup)) menuGroup = groups[0].id;
   return `<section class="section section--cream" id="carte">
     <div class="wrap">
-      ${sectionHead('La carte', 'La vraie carte du', 'P’tit Resto.', 'Choisissez une famille ou cherchez un ingrédient : tout est fait maison, et les produits épuisés du jour sont signalés en direct.', 'section__head--split')}
+      ${sectionHead('La carte', 'La carte du', 'P’tit Resto.', '', 'section__head--split')}
       <div class="board" data-reveal>
-        <div class="board__top">
-          <label class="search">${icon('search', 18)}<span class="sr-only">Rechercher dans la carte</span>
-            <input type="search" id="menu-search" placeholder="Rechercher : cheddar, poulet, chèvre…" autocomplete="off" value="${esc(menuQuery)}"><kbd aria-hidden="true">/</kbd></label>
-          <span class="board__count">${state.products.filter((p) => p.slug !== 'le-gourmand').length} produits maison</span>
-        </div>
-        <div ${menuQuery ? 'hidden' : ''} data-menu-tabs>${tabs(groups, menuGroup, 'data-menu-tab', 'Familles de la carte')}</div>
-        <div class="menu" id="menu-panel" role="tabpanel" aria-live="polite">${menuQuery ? searchPanel(menuQuery) : menuPanel(groups.find((g) => g.id === menuGroup))}</div>
+        <div class="board__top"><span class="board__count">${state.products.filter((p) => p.slug !== 'le-gourmand').length} produits maison</span></div>
+        <div data-menu-tabs>${tabs(groups, menuGroup, 'data-menu-tab', 'Familles de la carte')}</div>
+        <div class="menu" id="menu-panel" role="tabpanel" aria-live="polite">${menuPanel(groups.find((g) => g.id === menuGroup))}</div>
       </div>
     </div>
   </section>`;
@@ -783,7 +764,7 @@ function numbers() {
     <li data-reveal><strong data-count="2015">2015</strong><span>Ouvert depuis ${year - 2015} ans</span></li>
     <li data-reveal><strong><b data-count="100">100</b>%</strong><span>Burgers et frites faits maison</span></li>
     <li data-reveal><strong><b data-count="125">125</b>&nbsp;g</strong><span>De bœuf haché dans nos burgers</span></li>
-    <li data-reveal><strong data-count="${suppliers}">${suppliers}</strong><span>Fournisseurs choisis : bière, pommes de terre, poulet…</span></li>
+    <li data-reveal><strong data-count="${suppliers}">${suppliers}</strong><span>Fournisseurs locaux : pommes de terre, poulet, bière…</span></li>
   </ul>`;
 }
 
@@ -1050,13 +1031,6 @@ export function mount(root) {
       swapPanel(menuPanel(menuGroups().find((g) => g.id === menuGroup)));
       return;
     }
-    if (t.closest('[data-clear-search]')) {
-      const input = $('#menu-search', root);
-      input.value = '';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.focus();
-      return;
-    }
     const orderTab = t.closest('[data-order-tab]');
     if (orderTab) {
       order.group = orderTab.dataset.orderTab;
@@ -1121,15 +1095,6 @@ export function mount(root) {
     if (t.matches('[data-day-input]') && t.value) selectDay(t.dataset.dayInput === 'order' ? 'pickup' : 'reservation', t.value);
   });
 
-  // Recherche dans la carte, sans accents ni majuscules.
-  root.addEventListener('input', (event) => {
-    if (event.target.id !== 'menu-search') return;
-    menuQuery = event.target.value.trim();
-    $('[data-menu-tabs]', root).hidden = Boolean(menuQuery);
-    const panel = $('#menu-panel', root);
-    panel.innerHTML = menuQuery ? searchPanel(menuQuery) : menuPanel(menuGroups().find((g) => g.id === menuGroup));
-  });
-
   root.addEventListener('submit', (e) => {
     if (e.target.id === 'order-form') { e.preventDefault(); submitOrder(e.target); }
     if (e.target.id === 'booking-form') { e.preventDefault(); submitBooking(e.target); }
@@ -1169,13 +1134,3 @@ export function unmount() {
   clearInterval(liveTimer);
   clearInterval(slotTimer);
 }
-
-// Raccourci « / » : rechercher dans la carte (hors champ de saisie).
-document.addEventListener('keydown', (e) => {
-  if (e.key !== '/' || e.target.closest('input, textarea, select, [contenteditable]')) return;
-  const input = document.getElementById('menu-search');
-  if (!input) return;
-  e.preventDefault();
-  input.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
-  input.focus({ preventScroll: true });
-});
