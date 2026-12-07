@@ -28,6 +28,7 @@ export async function loadPublic() {
   state.exhibits = expo.exhibits;
   state.photos = content.photos || {};
   state.planche = content.planche || [];
+  state.reviewsEnabled = Boolean(content.reviews);
 }
 
 export async function refreshSession() {

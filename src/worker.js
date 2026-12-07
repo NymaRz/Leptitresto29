@@ -30,7 +30,20 @@ const FINAL_STATUSES = ['COLLECTED', 'CANCELLED', 'COMPLETED'];
 const CONTENT_FIELDS = {
   restaurantName: 80, town: 80, address: 160, phone: 30, openingHours: 160,
   heroEyebrow: 80, heroTitle: 160, heroText: 500,
+  suppliers: 2, instagramUrl: 200, facebookUrl: 200,
 };
+// Champs facultatifs : un champ absent de la requête garde sa valeur.
+const OPTIONAL_CONTENT = {
+  suppliers: { label: 'Nombre de fournisseurs', check: (v) => /^\d{1,2}$/.test(v) || 'Nombre de fournisseurs : un nombre, par exemple 5.' },
+  instagramUrl: { label: 'Lien Instagram', check: (v) => socialUrl(v, ['instagram.com']) || 'Lien Instagram : collez l’adresse de la page, par exemple https://www.instagram.com/votrecompte.' },
+  facebookUrl: { label: 'Lien Facebook', check: (v) => socialUrl(v, ['facebook.com', 'fb.com']) || 'Lien Facebook : collez l’adresse de la page, par exemple https://www.facebook.com/votrepage.' },
+};
+function socialUrl(value, hosts) {
+  try {
+    const u = new URL(value);
+    return u.protocol === 'https:' && hosts.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`)) && u.pathname.length > 1;
+  } catch { return false; }
+}
 const DEFAULT_SETTINGS = {
   slotIntervalMinutes: 15, reservationCapacity: 1, pickupCapacity: 5,
   pickupLeadMinutes: 15, // délai minimum entre la commande et le retrait
@@ -41,6 +54,14 @@ const DEFAULT_SETTINGS = {
   reservationsEnabled: true, reservationsMessage: '',
 };
 const DEFAULT_CAISSE = { enabled: false, reservationThreshold: 4, coversThreshold: 0, blockReservations: true, blockPickup: true };
+// Avis Google (Places API New). Google interdit de stocker les avis : ils sont demandés à Google à chaque affichage,
+// et seuls l'identifiant de la fiche (autorisé) et un compteur d'appels sont gardés.
+// 30 appels par jour au plus : environ 930 par mois, sous les 1 000 appels mensuels gratuits de Google pour les avis.
+const GOOGLE_PLACES_API = 'https://places.googleapis.com/v1';
+const DEFAULT_GOOGLE = { enabled: false, placeId: '' };
+const REVIEWS_PER_DAY = 30;
+const REVIEW_MAX_AGE_DAYS = 365;
+const REVIEWS_SHOWN = 3;
 const DEFAULT_GUIDE = { path: '', done: [] };
 const BLOCK_KINDS = ['all', 'reservation', 'pickup'];
 const MAX_GUESTS = 18;
@@ -610,6 +631,7 @@ async function handleApi(request, env, url) {
       photos: Object.fromEntries(SITE_PHOTO_SLOTS.map((k) => [k, photos[k].image])),
       slides: await listSlides(env),
       planche: await listCutouts(env, { boardOnly: true }),
+      reviews: await getConfig(env, 'google', DEFAULT_GOOGLE).then((g) => Boolean(g.enabled && g.placeId)),
       services: {
         clickCollect: { enabled: settings.clickCollectEnabled, message: settings.clickCollectMessage },
         reservations: { enabled: settings.reservationsEnabled, message: settings.reservationsMessage, maxGuests: MAX_GUESTS },
@@ -625,6 +647,32 @@ async function handleApi(request, env, url) {
   if (method === 'GET' && path === '/api/catalog') return json({ products: await listProducts(env, false) });
 
   if (method === 'GET' && path === '/api/exhibits') return json({ exhibits: await listExhibits(env) });
+
+  // Avis Google : demandés à Google à chaque affichage (rien n'est stocké), dans la limite du plafond quotidien.
+  if (method === 'GET' && path === '/api/reviews') {
+    const cfg = await getConfig(env, 'google', DEFAULT_GOOGLE);
+    const key = cfg.enabled && cfg.placeId ? await googleKey(env) : '';
+    if (!key) return json({ reviews: null });
+    const link = `https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(cfg.placeId)}`;
+    if (!(await takeGoogleCall(env))) return json({ reviews: null, link, capped: true });
+    try {
+      const { fetched, name, ...view } = await fetchGoogleReviews(env, cfg, key);
+      return json({ ...view, link });
+    } catch (error) {
+      console.error('Avis Google', error.message);
+      return json({ reviews: null, link });
+    }
+  }
+
+  if (method === 'GET' && path === '/api/reviews/avatar') {
+    let target;
+    try { target = new URL(url.searchParams.get('u') || ''); } catch { throw new HttpError(400, 'Adresse invalide.'); }
+    if (target.protocol !== 'https:' || !/^lh\d\.googleusercontent\.com$/.test(target.hostname)) throw new HttpError(400, 'Adresse non autorisée.');
+    const res = await fetch(target.toString(), { headers: { accept: 'image/webp,image/png,image/jpeg' } }).catch(() => null);
+    const type = res?.headers.get('content-type') || '';
+    if (!res?.ok || !/^image\/(png|jpeg|webp|gif)\b/.test(type)) return new Response(null, { status: 404 });
+    return new Response(res.body, { headers: { 'content-type': type, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' } });
+  }
 
   // --- Authentification ---
   if (method === 'POST' && path === '/api/auth/register') {
@@ -1088,6 +1136,65 @@ async function handleApi(request, env, url) {
 
   if (method === 'POST' && path === '/api/admin/chift/sync') return json(await syncChift(env, { manual: true }));
 
+  // --- Avis Google ---
+  if (method === 'GET' && path === '/api/admin/google') {
+    const usage = await getConfig(env, 'google_usage', { date: '', count: 0 });
+    return json({
+      config: await getConfig(env, 'google', DEFAULT_GOOGLE),
+      keySet: Boolean(await googleKey(env)),
+      keyFromEnv: Boolean(env.GOOGLE_PLACES_KEY),
+      usage: { today: usage.date === parisNow().date ? usage.count : 0, limit: REVIEWS_PER_DAY },
+    });
+  }
+
+  if (method === 'PATCH' && path === '/api/admin/google') {
+    const body = await readJson(request);
+    const cfg = await getConfig(env, 'google', DEFAULT_GOOGLE);
+    const secret = body.clearKey === true ? {} : await getConfig(env, 'google_secret', {});
+    if (typeof body.apiKey === 'string' && body.apiKey.trim()) {
+      const k = text(body.apiKey, { field: 'La clé Google', max: 200 });
+      if (!/^[\w-]{20,200}$/.test(k)) throw new HttpError(400, 'Cela ne ressemble pas à une clé d’API Google (elle commence en général par « AIza »).');
+      if (k !== secret.apiKey) cfg.placeId = ''; // nouvelle clé : la fiche est recherchée à nouveau
+      secret.apiKey = k;
+    }
+    if (typeof body.placeId === 'string') {
+      const p = body.placeId.trim();
+      if (p && !/^[\w-]{10,300}$/.test(p)) throw new HttpError(400, 'Identifiant de fiche Google non valide.');
+      cfg.placeId = p;
+    }
+    if (typeof body.enabled === 'boolean') cfg.enabled = body.enabled;
+    if (body.clearKey === true) { cfg.enabled = false; cfg.placeId = ''; }
+    await setConfig(env, 'google_secret', secret);
+    const key = env.GOOGLE_PLACES_KEY || secret.apiKey || '';
+    // Clé enregistrée sans fiche : on cherche la fiche du resto (nom et adresse du site) et on prend la première.
+    let candidates = [];
+    if (key && !cfg.placeId) {
+      candidates = await findGooglePlaces(env, key);
+      if (candidates.length) cfg.placeId = candidates[0].id;
+    }
+    if (cfg.enabled && (!key || !cfg.placeId)) {
+      await setConfig(env, 'google', { enabled: false, placeId: cfg.placeId });
+      throw new HttpError(400, key ? 'Aucune fiche Google trouvée pour le nom et l’adresse du site : vérifiez-les dans « Textes du site ».' : 'Enregistrez d’abord la clé Google.');
+    }
+    await setConfig(env, 'google', { enabled: cfg.enabled, placeId: cfg.placeId });
+    return json({ config: { enabled: cfg.enabled, placeId: cfg.placeId }, keySet: Boolean(key), candidates });
+  }
+
+  if (method === 'POST' && path === '/api/admin/google/find') {
+    const key = await googleKey(env);
+    if (!key) throw new HttpError(400, 'Enregistrez d’abord la clé Google.');
+    return json({ candidates: await findGooglePlaces(env, key) });
+  }
+
+  if (method === 'POST' && path === '/api/admin/google/test') {
+    const cfg = await getConfig(env, 'google', DEFAULT_GOOGLE);
+    const key = await googleKey(env);
+    if (!key || !cfg.placeId) throw new HttpError(400, 'Enregistrez d’abord la clé Google (la fiche du resto est alors trouvée toute seule).');
+    if (!(await takeGoogleCall(env))) throw new HttpError(429, `Plafond du jour atteint (${REVIEWS_PER_DAY} appels) : réessayez demain.`);
+    const r = await fetchGoogleReviews(env, cfg, key);
+    return json({ name: r.name, rating: r.rating, count: r.count, fetched: r.fetched, shown: r.reviews.length });
+  }
+
   if (method === 'GET' && path === '/api/admin/products') return json({ products: await listProducts(env, true) });
 
   if (method === 'POST' && path === '/api/admin/products') {
@@ -1137,6 +1244,14 @@ async function handleApi(request, env, url) {
     for (const [key, max] of Object.entries(CONTENT_FIELDS)) {
       // Ancien texte libre des horaires : n'est plus affiché ni demandé (les horaires viennent des réglages).
       if (key === 'openingHours' && body[key] === undefined) { content[key] = current[key] || ''; continue; }
+      const optional = OPTIONAL_CONTENT[key];
+      if (optional) {
+        const v = text(body[key] === undefined ? current[key] : body[key], { field: optional.label, max });
+        const ok = !v || optional.check(v);
+        if (ok !== true) throw new HttpError(400, ok || `${optional.label} : valeur non valide.`);
+        content[key] = v;
+        continue;
+      }
       content[key] = text(body[key], { field: 'Chaque champ', min: 1, max });
     }
     await setConfig(env, 'content', content);
@@ -1419,6 +1534,102 @@ async function handleApi(request, env, url) {
 const CHIFT_API = 'https://api.chift.eu';
 const DEFAULT_CHIFT = { enabled: false, accountId: '', clientId: '', consumerId: '', locationId: '' };
 let chiftTokenCache = null;
+
+// ---------- Avis Google ----------
+
+async function googleKey(env) {
+  if (env.GOOGLE_PLACES_KEY) return env.GOOGLE_PLACES_KEY;
+  return (await getConfig(env, 'google_secret', {})).apiKey || '';
+}
+
+async function googleFetch(env, key, path, init = {}) {
+  let res;
+  try {
+    res = await fetch(`${env.GOOGLE_PLACES_API_URL || GOOGLE_PLACES_API}${path}`, { ...init, headers: { 'X-Goog-Api-Key': key, ...(init.headers || {}) } });
+  } catch { throw new HttpError(502, 'Impossible de joindre Google pour le moment. Réessayez dans quelques minutes.'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const message = String(data?.error?.message || '');
+    if (res.status === 403 || /api key|API_KEY/i.test(message)) {
+      throw new HttpError(400, 'Google refuse la clé : vérifiez qu’elle est copiée en entier, que « Places API (New) » est activée et que le projet a un compte de facturation.');
+    }
+    if (res.status === 404 || /not found|invalid.*place/i.test(message)) throw new HttpError(400, 'Google ne trouve pas cette fiche. Relancez la recherche de la fiche.');
+    throw new HttpError(502, `Google a répondu une erreur (${res.status}). Réessayez plus tard.`);
+  }
+  return data;
+}
+
+// Fiches Google correspondant au nom et à l'adresse du site (seul l'identifiant de la fiche choisie est gardé).
+async function findGooglePlaces(env, key) {
+  const c = await getConfig(env, 'content', {});
+  const data = await googleFetch(env, key, '/places:searchText', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress' },
+    body: JSON.stringify({ textQuery: `${c.restaurantName || ''} ${c.address || ''}`.trim() || 'P’tit Resto 29 Fouesnant', languageCode: 'fr', regionCode: 'FR', pageSize: 5 }),
+  });
+  return (data.places || []).filter((p) => p.id).map((p) => ({ id: String(p.id), name: String(p.displayName?.text || ''), address: String(p.formattedAddress || '') }));
+}
+
+// Compteur d'appels du jour (heure de Paris) : au-delà du plafond, plus d'appel à Google jusqu'au lendemain.
+async function takeGoogleCall(env) {
+  const today = parisNow().date;
+  const usage = await getConfig(env, 'google_usage', { date: '', count: 0 });
+  const count = usage.date === today ? usage.count : 0;
+  if (count >= REVIEWS_PER_DAY) return false;
+  await setConfig(env, 'google_usage', { date: today, count: count + 1 });
+  return true;
+}
+
+const langTag = (value) => (typeof value === 'string' && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(value) ? value : '');
+const httpsOnly = (value) => (typeof value === 'string' && /^https:\/\//.test(value) ? value : '');
+// Photo de l'auteur servie par le site (le navigateur du visiteur ne contacte pas Google).
+function avatarUrl(uri) {
+  if (typeof uri !== 'string' || !uri) return '';
+  try {
+    const u = new URL(uri.startsWith('//') ? `https:${uri}` : uri);
+    return u.protocol === 'https:' && /^lh\d\.googleusercontent\.com$/.test(u.hostname) ? `/api/reviews/avatar?u=${encodeURIComponent(u.toString())}` : '';
+  } catch { return ''; }
+}
+
+// Note générale et avis récents (moins d'un an, 4 ou 5 étoiles, du plus récent au plus ancien) parmi les 5 que Google renvoie.
+async function fetchGoogleReviews(env, cfg, key) {
+  const d = await googleFetch(env, key, `/places/${encodeURIComponent(cfg.placeId)}?languageCode=fr&regionCode=FR`, {
+    headers: { 'X-Goog-FieldMask': 'displayName,rating,userRatingCount,googleMapsUri,googleMapsLinks,reviews' },
+  });
+  const cutoff = Date.now() - REVIEW_MAX_AGE_DAYS * 86400000;
+  const all = Array.isArray(d.reviews) ? d.reviews : [];
+  const reviews = all
+    .filter((r) => Number(r.rating) >= 4 && Date.parse(r.publishTime) >= cutoff && r.text?.text)
+    .sort((a, b) => Date.parse(b.publishTime) - Date.parse(a.publishTime))
+    .slice(0, REVIEWS_SHOWN)
+    .map((r) => {
+      const translated = Boolean(r.originalText?.text && r.originalText.languageCode && r.text.languageCode && r.originalText.languageCode !== r.text.languageCode);
+      const visit = r.visitDate?.year && r.visitDate?.month ? { year: Number(r.visitDate.year), month: Number(r.visitDate.month) } : null;
+      return {
+        author: String(r.authorAttribution?.displayName || 'Client Google'),
+        authorUri: httpsOnly(r.authorAttribution?.uri),
+        photo: avatarUrl(r.authorAttribution?.photoUri),
+        rating: Math.max(1, Math.min(5, Math.round(Number(r.rating)))),
+        when: String(r.relativePublishTimeDescription || ''),
+        visit,
+        text: String(r.text.text).slice(0, 1500),
+        lang: langTag(r.text.languageCode),
+        translated,
+        original: translated ? String(r.originalText.text).slice(0, 1500) : '',
+        originalLang: translated ? langTag(r.originalText.languageCode) : '',
+        mapsUri: httpsOnly(r.googleMapsUri),
+        flagUri: httpsOnly(r.flagContentUri),
+      };
+    });
+  return {
+    name: String(d.displayName?.text || ''),
+    rating: Number.isFinite(Number(d.rating)) ? Number(d.rating) : null,
+    count: Number.isInteger(d.userRatingCount) ? d.userRatingCount : null,
+    reviewsUri: httpsOnly(d.googleMapsLinks?.reviewsUri) || httpsOnly(d.googleMapsUri),
+    fetched: all.length,
+    reviews,
+  };
+}
 
 async function chiftSecrets(env) {
   const stored = await getConfig(env, 'chift_secret', {});

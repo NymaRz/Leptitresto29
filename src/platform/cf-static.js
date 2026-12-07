@@ -46,6 +46,11 @@ export const staticAssets = {
       ...rulesFor(path),
     };
     if (request.headers.get('if-none-match') === file.etag) return new Response(null, { status: 304, headers });
-    return new Response(request.method === 'HEAD' ? null : bytesOf(path, file), { headers });
+    let body = bytesOf(path, file);
+    // Aperçu de partage (WhatsApp, Facebook…) : l'image et l'adresse doivent être complètes, avec le domaine du site.
+    if (path === '/index.html' && typeof body === 'string') {
+      body = body.replace(/(property="og:(?:image|url)" content=")\//g, `$1${url.origin}/`).replace('"image":"/', `"image":"${url.origin}/`);
+    }
+    return new Response(request.method === 'HEAD' ? null : body, { headers });
   },
 };

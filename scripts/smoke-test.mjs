@@ -625,6 +625,31 @@ check('déconnexion', r.data.user === null);
   await admin('/api/admin/customers/' + greedyId, { method: 'DELETE' }); // libère les créneaux pour les prochaines recettes
 }
 
+// Avis Google (sans appel à Google : seules les vérifications du site sont testées)
+r = await guest('/api/content');
+check('indicateur des avis publié', typeof r.data.reviews === 'boolean');
+r = await guest('/api/reviews');
+check('avis publics : réponse JSON', r.status === 200 && 'reviews' in r.data);
+r = await guest('/api/reviews/avatar?u=' + encodeURIComponent('https://exemple.test/a.png'));
+check('photo d’avis hors Google → 400', r.status === 400);
+r = await guest('/api/admin/google');
+check('réglages Google sans compte → 401', r.status === 401);
+r = await admin('/api/admin/google');
+check('réglages Google admin', r.status === 200 && typeof r.data.keySet === 'boolean' && r.data.usage?.limit === 30 && !('apiKey' in r.data.config));
+r = await admin('/api/admin/google', { method: 'PATCH', body: { apiKey: 'pas une clé !' } });
+check('clé Google mal formée → 400', r.status === 400);
+
+// Réseaux et chiffres (champs facultatifs du contenu)
+const siteContent = (await guest('/api/content')).data.content;
+r = await admin('/api/admin/content', { method: 'PATCH', body: { ...siteContent, instagramUrl: 'https://exemple.test/page' } });
+check('lien Instagram hors instagram.com → 400', r.status === 400);
+r = await admin('/api/admin/content', { method: 'PATCH', body: { ...siteContent, suppliers: 'cinq' } });
+check('nombre de fournisseurs non numérique → 400', r.status === 400);
+r = await admin('/api/admin/content', { method: 'PATCH', body: { ...siteContent, suppliers: '6', instagramUrl: 'https://www.instagram.com/test.local/' } });
+check('réseaux et fournisseurs enregistrés', r.status === 200 && (await guest('/api/content')).data.content.suppliers === '6');
+r = await admin('/api/admin/content', { method: 'PATCH', body: { ...siteContent, suppliers: siteContent.suppliers || '', instagramUrl: siteContent.instagramUrl || '', facebookUrl: siteContent.facebookUrl || '' } });
+check('contenu restauré', r.status === 200 && r.data.content.instagramUrl === (siteContent.instagramUrl || ''));
+
 // Remise des réglages d'origine
 r = await admin('/api/admin/settings', { method: 'PATCH', body: originalSettings });
 check('réglages restaurés', r.status === 200);

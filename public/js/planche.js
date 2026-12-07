@@ -302,6 +302,21 @@ export function mountPlanche(section, { burgers, actions }) {
   }
   const userGo = (index, dir) => { st.stopped = true; stopAutoplay(); rememberTurn(); return goTo(index, dir); };
 
+  // Demandé depuis la carte (« Voir sur la planche ») : la planche s'arrête sur ce burger, le temps que la page remonte.
+  on(section, 'planche:show', (e) => {
+    const target = list.findIndex((b) => b.id === e.detail?.id);
+    if (target < 0) return;
+    st.stopped = true;
+    stopAutoplay();
+    let tries = 0;
+    const attempt = () => {
+      if (!st.alive || target === st.index) return;
+      if (goTo(target) || ++tries > 20) return;
+      setTimeout(attempt, 150); // planche en mouvement : on réessaie juste après
+    };
+    setTimeout(attempt, reduced ? 0 : 350);
+  });
+
   // --- Défilement automatique doux : s'arrête dès que le visiteur touche à la planche ---
   function stopAutoplay() { clearTimeout(st.timer); st.timer = 0; }
   function schedule() {

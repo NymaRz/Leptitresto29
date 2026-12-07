@@ -39,7 +39,7 @@ function header() {
   const maps = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(`${c.restaurantName} ${c.address}`);
   // Les infos pratiques ne sont qu'ici en haut (toutes les pages) et dans « Nous trouver » en bas de l'accueil.
   return `<a class="skip" href="#contenu">Aller au contenu</a>
-  <div class="infobar"><div class="wrap infobar__in">
+  <div class="infobar${callTab() ? ' infobar--calltab' : ''}"><div class="wrap infobar__in">
     ${home.liveChip('live--bar')}
     <a class="infobar__addr" href="${esc(maps)}" target="_blank" rel="noopener" title="Itinéraire" aria-label="Itinéraire : ${esc(c.address)}">${icon('pin', 14)}<span class="infobar__long">${esc(c.address)}</span><span class="infobar__short">Itinéraire</span></a>
     <a class="infobar__tel" href="tel:${esc(tel)}">${icon('phone', 14)}${esc(c.phone)}</a>
@@ -62,12 +62,18 @@ function header() {
   </header>`;
 }
 
+// Sur téléphone, « Appeler » prend la place de « Commander » quand le click & collect est coupé :
+// le numéro quitte alors le bandeau du haut (pas de doublon à l'écran).
+const callTab = () => !state.services.clickCollect.enabled && Boolean(state.content.phone);
+
 function tabbar(path) {
   const s = state.services;
   const [href] = accountLink();
+  const tel = (state.content.phone || '').replace(/[^\d+]/g, '');
   return `<nav class="tabbar" aria-label="Raccourcis">
     <a href="/#carte">${icon('book')}<span>Carte</span></a>
     ${s.clickCollect.enabled ? `<a href="/#commander">${icon('bag')}<span>Commander</span></a>` : ''}
+    ${callTab() ? `<a class="tabbar__call" href="tel:${esc(tel)}" aria-label="Appeler le ${esc(state.content.phone)}">${icon('phone')}<span>Appeler</span></a>` : ''}
     ${s.reservations.enabled ? `<a href="/#reserver">${icon('calendar')}<span>Réserver</span></a>` : ''}
     <a href="/exposition" ${path === '/exposition' ? 'aria-current="page"' : ''}>${icon('image')}<span>Expo</span></a>
     <a href="${href}" ${path === href ? 'aria-current="page"' : ''}>${icon('user')}<span>Compte</span></a>
@@ -78,13 +84,16 @@ function footer() {
   const c = state.content;
   const s = state.services;
   // Court : une phrase, les actions, le nom en grand, puis les liens. Adresse, téléphone et horaires
-  // sont déjà dans le bandeau du haut et dans « Nous trouver ».
+  // sont déjà dans le bandeau du haut et dans « Nous trouver » : pas répétés ici.
+  const social = [['instagramUrl', 'instagram', 'Instagram'], ['facebookUrl', 'facebook', 'Facebook']]
+    .filter(([key]) => /^https:\/\//.test(c[key] || ''))
+    .map(([key, name, label]) => `<a class="footer__social" href="${esc(c[key])}" target="_blank" rel="noopener" aria-label="${label} du ${esc(c.restaurantName)}" title="${label}">${icon(name, 22)}</a>`).join('');
   return `<footer class="footer">
     <div class="footer__band">
       <div class="wrap footer__call">
         <p class="footer__claim">Une faim de burger&nbsp;? <em>On s’en occupe.</em></p>
         <div class="footer__ctas">${s.clickCollect.enabled ? `<a class="btn btn--ink btn--lg" href="/#commander">${icon('bag')}Commander</a>`
-          : s.reservations.enabled ? `<a class="btn btn--ink btn--lg" href="/#reserver">${icon('calendar')}Réserver une table</a>` : ''}</div>
+          : s.reservations.enabled ? `<a class="btn btn--ink btn--lg" href="/#reserver">${icon('calendar')}Réserver une table</a>` : ''}${social ? `<span class="footer__socials">${social}</span>` : ''}</div>
       </div>
       <p class="footer__sign" aria-hidden="true">${esc(c.restaurantName)}</p>
     </div>

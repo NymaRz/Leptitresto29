@@ -10,13 +10,16 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
 - **Accueil** :
   - bandeau du haut : état d'ouverture **en direct avec compte à rebours** (« Ouvert · ferme dans 25 min ») et téléphone, sur toutes les pages ;
   - premier écran : **la planche des burgers**. Une planche en bois tourne et présente jusqu'à **6 burgers détourés**, tous posés dessus en même temps. On passe de l'un à l'autre au clic sur un burger, aux flèches, au clavier, en glissant au doigt ou au pavé tactile. Le défilement automatique (toutes les 7 s) s'arrête dès qu'on touche à la planche. Le burger suivant attend à droite : on glisse vers la gauche pour l'amener. À la première visite sur téléphone, une petite main montre le geste (la planche s'amorce de quelques degrés), puis disparaît. Elle ne revient plus une fois qu'on a tourné la planche. À gauche, le nom, la description, trois mots-clés et le prix, discret (la carte est juste en dessous). Le bouton **« Je le commande »** n'apparaît que si le click & collect est ouvert et que le burger est relié à un produit : il l'ajoute au panier en un geste. Sur téléphone, le texte passe au-dessus et la planche en dessous, avec les burgers voisins qui dépassent sur les côtés ;
-  - **carte avec recherche instantanée** (sans se soucier des accents, raccourci clavier « / ») et onglets par famille ; produits **épuisés du jour** signalés par un tampon ;
+  - **carte avec recherche instantanée** (sans se soucier des accents, raccourci clavier « / ») et onglets par famille ; produits **épuisés du jour** signalés par un tampon. La ligne « Burger de la semaine » donne le nom du burger du moment (celui de la planche dont l'étiquette contient « semaine ») avec un lien **« Voir sur la planche »** qui remonte et fait tourner la planche jusqu'à lui ; la recherche le trouve aussi par son nom ;
   - click & collect avec panier en forme de ticket et **étapes** (panier → créneau → validation) ; **le panier est mémorisé** (il reste là si on ferme la page), compteur dans l'en-tête, petite animation quand on ajoute un produit ;
   - créneaux de retrait et de réservation avec **places restantes** (« Plus que 2 », « Dernière place »), **revérifiés toutes les 45 secondes** : un créneau qui se remplit disparaît et le client est prévenu ;
   - après une commande ou une réservation : récapitulatif, avancement de la commande et bouton **« Ajouter à mon agenda »** (fichier .ics compatible iPhone, Android, Outlook) ;
-  - réservation sur fond or, aperçu de l'exposition en bandeau défilant, bloc « Le resto » avec chiffres animés, horaires de la semaine et « Nous trouver » ;
-  - **chaque info pratique à un seul endroit** : état (ouvert / fermé), adresse et téléphone dans le bandeau du haut de toutes les pages ; horaires de la semaine, adresse, itinéraire et appel dans « Nous trouver » en bas de l'accueil ; pied de page court (une phrase, un bouton, le nom en grand, les liens). Les horaires affichés viennent toujours des réglages (plus de texte libre qui pourrait les contredire) ;
-  - barre de raccourcis en bas d'écran sur mobile ; barre de progression de lecture sous l'en-tête.
+  - **commande ou réservation en ligne en pause** : à la place du formulaire, un **bandeau d'appel** (« Un burger à emporter ? », « Une table à réserver ? », ou les deux) avec un grand bouton « Appeler » et le message de l'admin s'il y en a un. Le bandeau défilant noir n'annonce que les services ouverts ;
+  - réservation sur fond or, aperçu de l'exposition en bandeau défilant, bloc « Le resto » avec **chiffres** (ouvert depuis 2015, 100 % fait maison, 125 g de bœuf, nombre de fournisseurs réglable dans *Textes du site*), horaires de la semaine et « Nous trouver » avec un **petit plan dessiné** de Fouesnant aux couleurs du site (pastille du resto, bouton Itinéraire) ;
+  - **avis Google** en bas de l'accueil (si allumés) : la note de la fiche et jusqu'à 3 avis récents (voir *Avis Google* plus bas) ;
+  - **chaque info pratique à un seul endroit** : état (ouvert / fermé), adresse et téléphone dans le bandeau du haut de toutes les pages ; horaires de la semaine, adresse, itinéraire et appel dans « Nous trouver » en bas de l'accueil (le bouton d'appel s'efface quand un bandeau d'appel est déjà affiché) ; pied de page court (une phrase, un bouton, Instagram et Facebook si leurs liens sont renseignés, le nom en grand, les liens). Les horaires affichés viennent toujours des réglages (plus de texte libre qui pourrait les contredire) ;
+  - barre de raccourcis en bas d'écran sur mobile : quand le click & collect est en pause, **« Appeler »** y prend la place de « Commander » (et le téléphone quitte le bandeau du haut, pour ne pas l'afficher deux fois) ; barre de progression de lecture sous l'en-tête ;
+  - **aperçu de partage** (WhatsApp, Facebook, SMS…) : titre, texte neutre qui reste juste quels que soient les services ouverts, et grande image ; les adresses de l'image et du site sont complétées par le serveur.
 - **Suivi de commande en direct** : dès qu'un client a une commande en cours, une barre sous l'en-tête affiche son avancement (**reçue → en cuisine → prête → retirée**). Elle se met à jour toute seule le jour du retrait (toutes les 20 secondes, et au retour sur la page) ; quand la commande est prête, le client est prévenu (message, vibration, notification s'il l'a acceptée).
 - **Aucun paiement sur le site** : tout se règle au restaurant. Le site n'affiche que les montants (« Total »), sans aucune mention ni fonction de paiement.
 - **Anti-spam et anti-abus** :
@@ -98,6 +101,20 @@ Content-Type: application/json
 - Lecture côté caisse (même jeton) : `GET /api/caisse/v1/creneaux?date=…` (état de chaque créneau), `/reservations?date=…` et `/commandes?date=…` (ce qui a été pris sur le site).
 - Jeton : le plus simple est de le créer dans *Administration → Relier la caisse* (chemin B) ; renouveler le code invalide l'ancien. Il peut aussi être fourni par l'hébergeur (`npx wrangler secret put CAISSE_API_TOKEN`, ou `.dev.vars` en local, non versionné). À transmettre uniquement à L'Addition ou à l'intégrateur.
 
+## Avis Google
+
+Le bloc « Avis » de l'accueil montre la **note de la fiche Google** (nombre d'avis compris) et **jusqu'à 3 avis de moins d'un an notés 4 ou 5 étoiles, du plus récent au plus ancien**, parmi les 5 que Google renvoie (Google les choisit par pertinence ; il n'existe pas de tri « les plus récents » dans son API). Une phrase sous les avis le dit, avec un lien vers les règles des avis Google.
+
+- **Renouvelés tout seuls** : les avis sont demandés à Google (*Places API (New)*, Place Details) quand le bloc approche de l'écran, puis gardés en mémoire le temps de l'onglet. **Le site n'en garde aucune copie** : les règles de Google n'autorisent à enregistrer que l'identifiant de la fiche.
+- **Affichage conforme aux règles de Google** : nom et photo de l'auteur avec le lien vers son profil, date relative, mois de la visite quand Google le donne, lien « Voir sur Google Maps » vers chaque avis, lien « Signaler », mention « Traduit par Google » avec accès au texte d'origine, mention « Google Maps » (police Roboto ou Arial, gris `#5E5E5E`, `translate="no"`).
+- **Gratuit** : Google offre 1 000 appels par mois pour ce type de requête. Le site s'arrête à **30 appels par jour** (heure de Paris), compteur visible dans l'admin. Au-delà, le bloc se cache jusqu'au lendemain. Un appel ne part que si un visiteur descend jusqu'aux avis.
+- **Photos des auteurs** servies par le site (`/api/reviews/avatar`, limité à `lhN.googleusercontent.com`) : le navigateur du visiteur ne contacte pas Google.
+- **Réglage** dans *Administration → Textes du site → Avis Google* : coller la clé, enregistrer (le site trouve la fiche avec le nom et l'adresse du resto, et propose de choisir s'il y en a plusieurs), allumer, « Tester ». La clé n'est jamais renvoyée au navigateur. Elle peut aussi être fournie par l'hébergeur (`npx wrangler secret put GOOGLE_PLACES_KEY`).
+- **Obtenir la clé** : sur console.cloud.google.com, créer un projet, lui ajouter un compte de facturation (demandé par Google même pour l'offre gratuite), activer *Places API (New)*, créer une clé API restreinte à cette seule API. Conseillé : un budget de 1 € avec alerte.
+- En local, une fausse API peut être branchée avec `GOOGLE_PLACES_API_URL=http://127.0.0.1:…/v1` dans `.dev.vars`.
+
+Sources : [Place Details (New)](https://developers.google.com/maps/documentation/places/web-service/place-details), [règles d'affichage](https://developers.google.com/maps/documentation/places/web-service/policies), [signalement des contenus](https://developers.google.com/maps/documentation/places/web-service/content-reporting), [tarifs](https://developers.google.com/maps/billing-and-pricing/pricing).
+
 ## Structure
 
 | Chemin | Rôle |
@@ -106,7 +123,8 @@ Content-Type: application/json
 | `src/worker.js` | API : comptes, sessions, créneaux, commandes, réservations, services, fermetures, caisse, administration, photos |
 | `migrations/` | Schéma de la base et données de départ |
 | `scripts/create-admin.mjs` | Création du compte administrateur (le mot de passe n'est jamais stocké en clair) |
-| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (196 contrôles), **uniquement en local** |
+| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (206 contrôles), **uniquement en local** |
+| `scripts/build-plan.mjs` | Dessine le plan de « Nous trouver » (`public/photos/plan-fouesnant.svg`) à partir d'un export OpenStreetMap (Overpass) et donne la position du resto à reporter dans `PLAN_SPOT` (`public/js/pages/home.js`). Données © contributeurs OpenStreetMap, licence ODbL, crédit affiché sur le plan |
 
 Sécurité :
 - **Mots de passe et sessions** :
@@ -121,7 +139,7 @@ Sécurité :
   - le contenu réel des images envoyées est vérifié ;
   - une photo remplacée est effacée du stockage dès que plus rien ne l'utilise ;
   - le jeton caisse et la signature Chift sont comparés à temps constant ;
-  - les secrets Chift ne sont jamais renvoyés au navigateur.
+  - les secrets Chift et la clé Google ne sont jamais renvoyés au navigateur.
 - **Navigateur** : CSP stricte, aucun script externe.
 
 À faire avant la mise en ligne : compléter les champs surlignés de `public/mentions-legales.html` (SIRET, forme juridique, responsable de publication, e-mail). Les e-mails de confirmation ne sont pas branchés (service d'envoi à choisir, par exemple Brevo ou Resend).

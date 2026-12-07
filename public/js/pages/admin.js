@@ -31,7 +31,7 @@ const CATEGORY_LABELS = { BURGER: 'Burgers, plats & formules', ACCOMPAGNEMENT: '
 const BLOCK_LABELS = { all: 'Tables et à emporter', reservation: 'Tables seulement', pickup: 'À emporter seulement' };
 
 const MAX_BOARD = 6;
-const data = { burgers: [], section: '', addingProduct: false, period: 'day', date: parisNow().date, overview: null, kitchen: null, products: [], blocks: [], caisse: null, editing: null, exhibits: [], chift: null, chiftLocations: [] };
+const data = { burgers: [], section: '', addingProduct: false, period: 'day', date: parisNow().date, overview: null, kitchen: null, products: [], blocks: [], caisse: null, editing: null, exhibits: [], chift: null, chiftLocations: [], google: null, googleCandidates: [] };
 
 // ---------- Alertes de la cuisine (son et notification) ----------
 
@@ -77,6 +77,7 @@ export async function load(path) {
   if (data.section === 'creneaux') tasks.push(api('/api/admin/blocks').then((r) => { data.blocks = r.blocks; }));
   if (data.section === 'caisse' || data.section === 'liaison') tasks.push(api('/api/admin/caisse').then((r) => { data.caisse = r; }), api('/api/admin/chift').then((r) => { data.chift = r; }));
   if (data.section === 'contenu' || data.section === 'carrousel') tasks.push(loadPublic());
+  if (data.section === 'contenu') tasks.push(api('/api/admin/google').then((r) => { data.google = r; }));
   if (data.section === 'exposition') tasks.push(api('/api/admin/exhibits').then((r) => { data.exhibits = r.exhibits; }));
   await Promise.all(tasks);
 }
@@ -817,8 +818,60 @@ function contenu() {
         ${f('phone', 'Téléphone', 30)}
       </div>
       <p class="tiny">Les horaires affichés sur le site viennent de <a href="/admin/creneaux">Horaires &amp; services</a> : rien à recopier ici.</p>
+      <header class="card__head"><h2>Le resto et les réseaux</h2></header>
+      <div class="form-grid">
+        <label class="field"><span>Nombre de fournisseurs <small>affiché dans « Le resto »</small></span><input name="suppliers" inputmode="numeric" maxlength="2" pattern="\\d{1,2}" value="${esc(c.suppliers || '5')}"></label>
+        <span></span>
+        <label class="field"><span>Page Instagram <small>facultatif, lien en bas du site</small></span><input name="instagramUrl" type="url" maxlength="200" placeholder="https://www.instagram.com/…" value="${esc(c.instagramUrl || '')}"></label>
+        <label class="field"><span>Page Facebook <small>facultatif, lien en bas du site</small></span><input name="facebookUrl" type="url" maxlength="200" placeholder="https://www.facebook.com/…" value="${esc(c.facebookUrl || '')}"></label>
+      </div>
       <button class="btn btn--ink">Mettre à jour le site</button>
-    </form>`;
+    </form>
+    ${googleCard()}`;
+}
+
+// Avis Google : seule la clé et l'identifiant de la fiche sont enregistrés, les avis sont demandés à Google à chaque visite.
+function googleCard() {
+  const g = data.google;
+  if (!g) return '';
+  const c = g.config;
+  const ready = g.keySet && Boolean(c.placeId);
+  const status = c.enabled && ready
+    ? '<span class="badge badge--ok">Affichés sur l’accueil</span>'
+    : `<span class="badge badge--wait">${!g.keySet ? 'Clé Google à enregistrer' : !c.placeId ? 'Fiche Google à trouver' : 'Pas affichés'}</span>`;
+  const list = data.googleCandidates;
+  const place = list.length > 1
+    ? `<label class="field"><span>Fiche Google du resto</span><select class="select" name="placeId">${list.map((p) => `<option value="${esc(p.id)}" ${p.id === c.placeId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.address)}</option>`).join('')}</select></label>`
+    : `<p class="field google-place"><span>Fiche Google du resto</span><strong>${list.length ? `${icon('check', 16)}${esc(list[0].name)} <small>${esc(list[0].address)}</small>` : c.placeId ? `${icon('check', 16)}Fiche reliée` : 'Trouvée toute seule après l’enregistrement de la clé'}</strong></p>`;
+  return `<form class="card" id="google-form" autocomplete="off">
+    <header class="card__head"><h2>Avis Google</h2></header>
+    <p class="chift-status">${status}<span class="tiny">Aujourd’hui : ${g.usage.today} appel${g.usage.today > 1 ? 's' : ''} à Google sur ${g.usage.limit} au maximum.</span></p>
+    <div class="stack">
+      <p class="tiny">Le bloc « Avis » de l’accueil montre la note de votre fiche Google et jusqu’à 3 avis de moins d’un an notés 4 ou 5 étoiles, les plus récents d’abord. Ils sont demandés à Google à chaque visite, donc toujours à jour, et le site n’en garde aucune copie (règle de Google). Au-delà de ${g.usage.limit} appels dans la journée, le bloc se cache jusqu’au lendemain : c’est ce qui garde le service gratuit.</p>
+      <label class="switch-card${c.enabled ? ' is-on' : ''}"><input type="checkbox" role="switch" name="enabled" ${c.enabled ? 'checked' : ''}><span class="switch" aria-hidden="true"></span><span><strong>Afficher les avis sur l’accueil</strong><small>${c.enabled ? 'Le bloc apparaît en bas de l’accueil, après « Le resto ».' : 'Allumez-le une fois la clé enregistrée.'}</small></span></label>
+      <div class="form-grid">
+        <label class="field"><span>Clé d’API Google</span><input name="apiKey" type="password" maxlength="200" autocomplete="new-password" spellcheck="false" placeholder="${g.keyFromEnv ? 'Fournie par l’hébergement' : g.keySet ? '•••••• enregistrée' : 'Commence par AIza…'}" ${g.keyFromEnv ? 'disabled' : ''}></label>
+        ${place}
+      </div>
+      <div class="form-actions">
+        <button class="btn btn--ink">Enregistrer</button>
+        <button type="button" class="btn btn--ghost" data-google="test" ${ready ? '' : 'disabled'}>${icon('plug', 18)}Tester</button>
+        ${g.keySet ? '<button type="button" class="btn btn--ghost" data-google="find">Chercher la fiche à nouveau</button>' : ''}
+        ${g.keySet && !g.keyFromEnv ? '<button type="button" class="link-danger" data-google="clear">Effacer la clé</button>' : ''}
+      </div>
+    </div>
+    <details class="howto"${g.keySet ? '' : ' open'}>
+      <summary>Obtenir la clé Google (10 minutes, une seule fois)</summary>
+      <ol class="steps">
+        <li>Ouvrez <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a> avec le compte Google du resto et créez un projet (par exemple « P’tit Resto 29 »).</li>
+        <li>Ajoutez-lui un <strong>compte de facturation</strong> : Google le demande même pour l’offre gratuite. Les avis sont gratuits jusqu’à 1 000 appels par mois, et le site s’arrête à ${g.usage.limit} par jour.</li>
+        <li>Menu « API et services » → « Bibliothèque » : cherchez <strong>Places API (New)</strong> et cliquez « Activer ».</li>
+        <li>« API et services » → « Identifiants » → « Créer des identifiants » → « Clé API ». Dans « Restreindre la clé », ne cochez que <strong>Places API (New)</strong>.</li>
+        <li>Collez la clé ci-dessus et enregistrez : le site trouve tout seul la fiche du resto avec le nom et l’adresse de cette page. Allumez l’interrupteur, puis « Tester ».</li>
+      </ol>
+      <p class="tiny">Prudent : dans la console Google, « Facturation » → « Budgets et alertes », créez un budget de 1 € pour être prévenu au moindre centime.</p>
+    </details>
+  </form>`;
 }
 
 // ---------- La planche des burgers ----------
@@ -1239,6 +1292,28 @@ export function mount(root) {
     if (period) { data.period = period.dataset.period; return run(null, async () => {}); }
     const customer = t.closest('[data-customer]');
     if (customer) return run(customer, () => api(`/api/admin/customers/${customer.dataset.customer}`, { method: 'PATCH', body: { verified: customer.dataset.verified === 'true' } }), 'Compte client mis à jour.');
+    const googleAction = t.closest('[data-google]');
+    if (googleAction) {
+      return busy(googleAction, async () => {
+        try {
+          const what = googleAction.dataset.google;
+          if (what === 'clear') {
+            if (!(await ask({ title: 'Effacer la clé Google ?', message: 'Le bloc d’avis disparaît de l’accueil jusqu’à ce qu’une nouvelle clé soit enregistrée.', confirmLabel: 'Effacer', danger: true }))) return;
+            await api('/api/admin/google', { method: 'PATCH', body: { clearKey: true } });
+            data.googleCandidates = [];
+            toast('Clé Google effacée.');
+          } else if (what === 'find') {
+            data.googleCandidates = (await api('/api/admin/google/find', { method: 'POST' })).candidates;
+            toast(data.googleCandidates.length ? `${data.googleCandidates.length} fiche(s) trouvée(s) : choisissez la bonne puis enregistrez.` : 'Aucune fiche trouvée avec le nom et l’adresse du site.', data.googleCandidates.length ? 'ok' : 'error');
+          } else {
+            const r = await api('/api/admin/google/test', { method: 'POST' });
+            const note = r.rating ? `${r.rating.toLocaleString('fr-FR')} sur 5 (${r.count} avis)` : 'pas encore de note';
+            toast(`Google répond : « ${r.name} », ${note}. ${r.shown} avis récent(s) affiché(s) sur l’accueil.`);
+          }
+        } catch (e) { toast(e.message, 'error'); }
+        await refresh();
+      });
+    }
     const chiftAction = t.closest('[data-chift]');
     if (chiftAction) {
       return busy(chiftAction, async () => {
@@ -1442,6 +1517,14 @@ export function mount(root) {
         data.editing = null;
         data.addingProduct = false;
       }, editing ? 'Produit enregistré.' : 'Produit ajouté à la carte.');
+    }
+    if (form.id === 'google-form') {
+      const body = { enabled: fd.has('enabled'), apiKey: String(fd.get('apiKey') || '').trim() };
+      if (fd.has('placeId')) body.placeId = String(fd.get('placeId'));
+      return run(button, async () => {
+        const r = await api('/api/admin/google', { method: 'PATCH', body });
+        if (r.candidates?.length) data.googleCandidates = r.candidates;
+      }, 'Réglages des avis enregistrés.');
     }
     if (form.id === 'content-form') {
       return run(button, () => api('/api/admin/content', { method: 'PATCH', body: Object.fromEntries(fd) }), 'Contenu du site mis à jour.');

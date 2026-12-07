@@ -135,14 +135,6 @@ function gate(kind) {
 
 const sentence = (m) => String(m).trim().replace(/([^.!?…])$/, '$1.'); // message de l'admin : point final ajouté si oublié
 
-function closedCard(id, iconName, kicker, title, message, alsoId = '') {
-  const text = sentence(message);
-  return `<section class="section" id="${id}">${alsoId ? `<span id="${alsoId}"></span>` : ''}<div class="wrap"><div class="closed" data-reveal>
-    <span class="closed__icon">${icon(iconName, 26)}</span>
-    <div><p class="kicker">${esc(kicker)}</p><h2 class="title">${esc(title)}</h2><p>${esc(text)} Vous pouvez toujours <a href="${telHref()}">nous appeler</a>.</p></div>
-  </div></div></section>`;
-}
-
 // Événement à ajouter à l'agenda (.ics), pour un retrait ou une table.
 function calendarFile({ title, date, time, minutes, description }) {
   const stamp = (d, t) => `${d.replace(/-/g, '')}T${t.replace(':', '')}00`;
@@ -256,7 +248,13 @@ const MARQUEE = ['Burgers maison', 'Pain bio', 'Frites maison', 'Producteurs loc
 function bands() {
   const run = (words) => words.map((w) => `<span>${esc(w)}</span><i aria-hidden="true">✦</i>`).join('');
   const a = run(MARQUEE);
-  const b = run(['Click & collect', 'Retrait sur créneau', 'Suivi en direct', 'Réservation en ligne', 'Fait maison', state.content.town || 'Fouesnant']);
+  // Le bandeau noir n'annonce que les services réellement ouverts (sinon : commande par téléphone).
+  const s = state.services;
+  const b = run([
+    ...(s.clickCollect.enabled ? ['Click & collect', 'Retrait sur créneau', 'Suivi en direct'] : ['Commande par téléphone', 'Prêt à emporter']),
+    s.reservations.enabled ? 'Réservation en ligne' : 'En famille ou entre amis',
+    'Fait maison', state.content.town || 'Fouesnant',
+  ]);
   return `<div class="bands" aria-hidden="true">
     <div class="band band--ink"><div class="band__track band__track--reverse">${b}${b}${b}</div></div>
     <div class="band band--gold"><div class="band__track">${a}${a}${a}</div></div>
@@ -276,13 +274,31 @@ function gourmandNote() {
   return g ? `<p class="footnote">* Option Gourmand : ajoutez un supplément de poulet ou de bœuf à votre burger (+${money(g.priceCents)}).</p>` : '';
 }
 
+// Le burger de la semaine du moment : le premier de la planche portant cette étiquette.
+function weeklyBoard() {
+  return (state.planche || []).find((b) => safeImage(b.image) && /semaine/i.test(b.label || 'Burger de la semaine')) || null;
+}
+// Dans la carte, la ligne « Burger de la semaine » nomme celui du moment et renvoie vers la planche
+// (sa description est déjà sur la planche : pas de doublon).
+function weeklyLine(p) {
+  const wk = p.slug === 'burger-semaine' ? weeklyBoard() : null;
+  if (!wk) return `<p>${esc(p.description)}</p>`;
+  return `<p>Cette semaine : <strong class="dish__weekly-name">${esc(wk.name)}</strong>.</p>
+    <a class="dish__weekly" href="/#top" data-planche-show="${esc(wk.id)}"><img src="${esc(safeImage(wk.image))}" alt="" width="44" height="36" loading="lazy" decoding="async"><span>Voir sur la planche</span>${icon('up', 16)}</a>`;
+}
+// Texte cherché : le burger de la semaine se trouve aussi par ses ingrédients du moment.
+function searchText(p) {
+  const wk = p.slug === 'burger-semaine' ? weeklyBoard() : null;
+  return `${p.name} ${p.description}${wk ? ` ${wk.name} ${wk.description || ''} ${(wk.tags || []).join(' ')}` : ''}`;
+}
+
 function dishHtml(p, gourmand) {
   const photo = p.image || isAdmin();
   return `<article class="dish${p.image ? ' dish--photo' : ''}${p.soldOut ? ' is-soldout' : ''}">
     ${photo ? `<div class="dish__photo${p.image ? '' : ' photo-only'}" data-photo-slot="product:${p.id}" data-photo-label="${p.image ? 'Changer' : 'Ajouter une photo'}" ${p.image ? 'data-photo-removable="1"' : ''}>${p.image ? `<img src="${esc(safeImage(p.image))}" alt="${esc(p.name)}" loading="lazy" decoding="async">` : icon('image', 22)}</div>` : ''}
     <div class="dish__body">
       <div class="dish__line"><h4>${esc(p.name)}${gourmand ? '<sup aria-label="Option Gourmand disponible">*</sup>' : ''}</h4><span class="dish__dots" aria-hidden="true"></span><span class="dish__price">${money(p.priceCents)}</span></div>
-      <p>${esc(p.description)}</p>
+      ${weeklyLine(p)}
       ${soldOutTag(p)}
     </div>
   </article>`;
@@ -296,7 +312,7 @@ function menuPanel(group) {
 
 function searchPanel(query) {
   const q = normalize(query);
-  const hits = menuGroups().flatMap((g) => g.products.filter((p) => normalize(`${p.name} ${p.description}`).includes(q)).map((p) => ({ p, g })));
+  const hits = menuGroups().flatMap((g) => g.products.filter((p) => normalize(searchText(p)).includes(q)).map((p) => ({ p, g })));
   if (!hits.length) return `<div class="menu__empty">${icon('search', 28)}<p>Aucun produit ne correspond à « ${esc(query)} ».</p><button type="button" class="btn btn--outline-light btn--sm" data-clear-search>Effacer la recherche</button></div>`;
   return `<div class="menu__head"><h3>${hits.length} résultat${hits.length > 1 ? 's' : ''}</h3><span>pour « ${esc(query)} »</span></div>
     <div class="dishes">${hits.map(({ p, g }) => dishHtml(p, g.gourmand)).join('')}</div>`;
@@ -507,19 +523,39 @@ function confirmation({ title, lines, total, when, note, link, linkLabel, again,
   </div>`;
 }
 
-// Commandes et réservations fermées toutes les deux : un seul encadré au lieu de deux.
+// Service en ligne coupé : un bandeau fin et positif (un coup de fil suffit) au lieu d'un grand encadré « en pause ».
+// Tant qu'il est là, c'est lui qui porte le numéro dans la page (« Nous trouver » ne le répète pas).
+const callBandShown = () => !state.services.clickCollect.enabled || !state.services.reservations.enabled;
+const CALL_BANDS = {
+  order: { id: 'commander', ask: 'Un burger à emporter ?', note: 'La commande en ligne fait une pause : un coup de fil suffit, on vous prépare tout.' },
+  table: { id: 'reserver', ask: 'Une table à réserver ?', note: 'La réservation en ligne fait une pause : appelez-nous, on vous garde une place.' },
+  both: { id: 'commander', also: 'reserver', ask: 'À emporter ou sur place ?', note: 'Les commandes et réservations en ligne font une pause : un coup de fil suffit, on s’occupe de tout.' },
+};
+function callBand(kind) {
+  const c = state.content;
+  const s = state.services;
+  const band = CALL_BANDS[kind];
+  const own = kind === 'order' ? [s.clickCollect.message] : kind === 'table' ? [s.reservations.message] : [s.clickCollect.message, s.reservations.message];
+  const messages = [...new Set(own.filter((m) => m && m.trim()).map(sentence))];
+  // Bandeau or, sauf s'il touche la section « Réserver » (or elle aussi) : il passe alors en noir.
+  const tone = kind === 'order' && s.reservations.enabled ? 'ink' : 'gold';
+  return `<section class="callband callband--${tone}" id="${band.id}">${band.also ? `<span id="${band.also}"></span>` : ''}<div class="wrap callband__in" data-reveal>
+    <p class="callband__text"><strong>${band.ask}</strong> <span>${esc(messages.join(' ') || band.note)}</span></p>
+    <a class="btn ${tone === 'ink' ? 'btn--gold' : 'btn--ink'} btn--lg callband__btn" href="${telHref()}">${icon('phone')}<span>Appeler le ${esc(c.phone)}</span></a>
+  </div></section>`;
+}
+
+// Commandes et réservations fermées toutes les deux : un seul bandeau (téléphone) au lieu de deux.
 function services() {
   const cc = state.services.clickCollect;
   const r = state.services.reservations;
   if (cc.enabled || r.enabled) return commander() + reserver();
-  const messages = [...new Set([cc.message, r.message].filter((m) => m && m.trim()).map(sentence))];
-  return closedCard('commander', 'bag', 'Click & collect et réservations', 'Commandes et réservations en pause.',
-    messages.join(' ') || 'Les commandes à emporter et les réservations en ligne sont momentanément fermées.', 'reserver');
+  return callBand('both');
 }
 
 function commander() {
   const cc = state.services.clickCollect;
-  if (!cc.enabled) return closedCard('commander', 'bag', 'Click & collect', 'Le click & collect fait une pause.', cc.message || 'Les commandes à emporter en ligne sont momentanément fermées.');
+  if (!cc.enabled) return callBand('order');
   const groups = menuGroups();
   if (!groups.some((g) => g.id === order.group)) order.group = groups[0]?.id;
   const group = groups.find((g) => g.id === order.group);
@@ -661,7 +697,7 @@ function bookingForm() {
 
 function reserver() {
   const r = state.services.reservations;
-  if (!r.enabled) return closedCard('reserver', 'calendar', 'Réservation sur place', 'Les réservations en ligne sont en pause.', r.message || 'La réservation en ligne est momentanément fermée.');
+  if (!r.enabled) return callBand('table');
   return `<section class="section section--gold" id="reserver">
     <div class="wrap booking">
       <div class="booking__intro" data-reveal>
@@ -727,6 +763,9 @@ function expoTeaser() {
 
 // ---------- Le resto ----------
 
+// Plan dessiné (scripts/build-plan.mjs) : position du resto sur public/photos/plan-fouesnant.svg, en %.
+const PLAN_SPOT = { left: 45.8, top: 75.9 };
+
 function weekHours() {
   const h = state.services.hours;
   const today = parisNow();
@@ -736,14 +775,15 @@ function weekHours() {
   </tbody></table>`;
 }
 
+// Des chiffres qui parlent aux clients (le nombre de produits est déjà affiché sur la carte).
 function numbers() {
-  const products = state.products.filter((p) => p.slug !== 'le-gourmand').length;
   const year = new Date().getFullYear();
+  const suppliers = /^\d{1,2}$/.test(state.content.suppliers || '') ? Number(state.content.suppliers) : 5;
   return `<ul class="numbers" role="list">
     <li data-reveal><strong data-count="2015">2015</strong><span>Ouvert depuis ${year - 2015} ans</span></li>
     <li data-reveal><strong><b data-count="100">100</b>%</strong><span>Burgers et frites faits maison</span></li>
-    <li data-reveal><strong data-count="${products}">${products}</strong><span>Produits à la carte</span></li>
-    <li data-reveal><strong data-count="${state.exhibits.length}">${state.exhibits.length}</strong><span>Burgers de la semaine exposés</span></li>
+    <li data-reveal><strong><b data-count="125">125</b>&nbsp;g</strong><span>De bœuf haché dans nos burgers</span></li>
+    <li data-reveal><strong data-count="${suppliers}">${suppliers}</strong><span>Fournisseurs choisis : bière, pommes de terre, poulet…</span></li>
   </ul>`;
 }
 
@@ -770,18 +810,137 @@ function resto() {
           <figure class="bento__inset" data-photo-slot="site:restoInset" data-photo-label="Remplacer"><img src="${esc(safeImage(state.photos.restoInset) || '/photos/burger-oignons.webp')}" alt="Un burger maison du P’tit Resto 29" loading="lazy" decoding="async"></figure>
           <div class="bento__title">${icon('pin', 18)}<h3>Nous trouver</h3></div>
           <p>${esc(c.address)}</p>
-          <div class="bento__actions"><a class="btn btn--ink btn--sm" href="${esc(mapsHref())}" target="_blank" rel="noopener">${icon('external', 16)}Itinéraire</a><a class="btn btn--ghost btn--sm" href="${telHref()}">${icon('phone', 16)}${esc(c.phone)}</a></div>
+          <div class="plan">
+            <a class="plan__map" href="${esc(mapsHref())}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">
+              <img src="/photos/plan-fouesnant.svg" alt="" width="640" height="360" loading="lazy" decoding="async">
+              <span class="plan__dot" style="left:${PLAN_SPOT.left}%;top:${PLAN_SPOT.top}%"></span>
+              <span class="plan__pin" style="left:${PLAN_SPOT.left}%;top:${PLAN_SPOT.top}%"><img src="/brand/logo-rond.webp" alt="" width="38" height="38"></span>
+            </a>
+            <div class="bento__actions plan__actions"><a class="btn btn--ink btn--sm" href="${esc(mapsHref())}" target="_blank" rel="noopener">${icon('external', 16)}Itinéraire</a>${callBandShown() ? '' : `<a class="btn btn--ghost btn--sm" href="${telHref()}">${icon('phone', 16)}${esc(c.phone)}</a>`}</div>
+            <small class="plan__credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></small>
+          </div>
         </div>
       </div>
     </div>
   </section>`;
 }
 
+// ---------- Avis Google ----------
+// Demandés à Google quand le bloc approche de l'écran (rien n'est stocké côté site) ;
+// gardés en mémoire le temps de l'onglet pour ne pas redemander à chaque retour sur l'accueil.
+
+let reviewsData;
+let reviewsLoading = null;
+const STAR = '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9L12 3.5Z"/>';
+const decimal = (n) => n.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+function stars(rating, label, size = 16) {
+  const row = Array.from({ length: 5 }, () => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${STAR}</svg>`).join('');
+  const fill = Math.max(0, Math.min(100, (rating / 5) * 100)).toFixed(1);
+  return `<span class="stars" role="img" aria-label="${esc(label)}"><span class="stars__base">${row}</span><span class="stars__on" style="width:${fill}%">${row}</span></span>`;
+}
+
+function visitLabel(v) {
+  if (!v?.year || !v?.month) return '';
+  return 'Visite en ' + new Date(Date.UTC(v.year, v.month - 1, 15)).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+const GMAPS = '<span class="gmaps" translate="no">Google Maps</span>';
+
+function reviewCard(r) {
+  const initial = esc((r.author || '?').trim().charAt(0).toUpperCase());
+  const avatar = r.photo
+    ? `<img src="${esc(r.photo)}" alt="" width="44" height="44" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+    : `<span aria-hidden="true">${initial}</span>`;
+  const who = r.authorUri
+    ? `<a href="${esc(r.authorUri)}" target="_blank" rel="noopener nofollow">${esc(r.author)}</a>`
+    : esc(r.author);
+  const meta = [r.when, visitLabel(r.visit)].filter(Boolean).map(esc).join(' · ');
+  const lang = (l) => (l ? ` lang="${esc(l)}"` : '');
+  return `<li class="review">
+    <div class="review__who"><span class="review__avatar">${avatar}</span><span><strong>${who}</strong>${meta ? `<small>${meta}</small>` : ''}</span></div>
+    ${stars(r.rating, `Note : ${r.rating} sur 5`)}
+    <div class="review__body">
+      <p class="review__text" data-review-text${lang(r.lang)}>${esc(r.text)}</p>
+      ${r.translated ? `<p class="review__text" data-review-original hidden${lang(r.originalLang)}>${esc(r.original)}</p>` : ''}
+    </div>
+    <p class="review__tools">
+      <button type="button" class="review__more" data-review-more hidden>Lire la suite</button>
+      ${r.translated ? `<span class="review__tr">Traduit par Google · <button type="button" data-review-swap>Voir l’original</button></span>` : ''}
+    </p>
+    <p class="review__links">
+      ${r.mapsUri ? `<a href="${esc(r.mapsUri)}" target="_blank" rel="noopener">Voir sur ${GMAPS}</a>` : ''}
+      ${r.flagUri ? `<a href="${esc(r.flagUri)}" target="_blank" rel="noopener">${icon('flag', 14)}Signaler</a>` : ''}
+    </p>
+  </li>`;
+}
+
+function reviewsHtml(d) {
+  const score = Number.isFinite(d.rating) && d.rating > 0;
+  const count = Number.isInteger(d.count) ? `${d.count.toLocaleString('fr-FR')} avis` : 'Tous les avis';
+  const scoreBlock = `<a class="reviews__score" href="${esc(d.reviewsUri || d.link)}" target="_blank" rel="noopener">
+      ${score ? `<strong>${decimal(d.rating)}</strong>${stars(d.rating, `Note moyenne : ${decimal(d.rating)} sur 5`, 20)}` : ''}
+      <span>${count} sur ${GMAPS} ${icon('external', 14)}</span>
+    </a>`;
+  return `<section class="section section--tint reviews" id="avis" aria-labelledby="avis-titre">
+    <div class="wrap">
+      <header class="section__head section__head--split reviews__head">
+        <p class="kicker">Avis Google</p>
+        <h2 class="title" id="avis-titre">Ce qu’en disent <em>nos clients.</em></h2>
+        ${scoreBlock}
+      </header>
+      ${d.reviews.length ? `<ul class="reviews__list" role="list">${d.reviews.map(reviewCard).join('')}</ul>` : ''}
+      <p class="reviews__notice">${d.reviews.length
+        ? 'Avis publiés depuis moins d’un an et notés 4 ou 5 étoiles, du plus récent au plus ancien, parmi ceux que Google met en avant sur notre fiche.'
+        : 'Retrouvez tous les avis de nos clients sur notre fiche.'} Le site ne modifie pas les avis. <a href="https://support.google.com/contributionpolicy/answer/7422880" target="_blank" rel="noopener">Règles des avis Google</a></p>
+    </div>
+  </section>`;
+}
+
+const reviewsSlot = () => (state.reviewsEnabled ? '<div class="reviews-slot" data-reviews-slot></div>' : '');
+
+function showReviews(slot) {
+  if (!slot?.isConnected || !reviewsData) return;
+  const wrap = document.createElement('div');
+  wrap.innerHTML = reviewsHtml(reviewsData);
+  const section = wrap.firstElementChild;
+  slot.replaceWith(section);
+  requestAnimationFrame(() => {
+    section.classList.add('is-shown');
+    // « Lire la suite » seulement pour les avis coupés.
+    for (const card of section.querySelectorAll('.review')) {
+      const t = card.querySelector('[data-review-text]');
+      if (t && t.scrollHeight > t.clientHeight + 2) card.querySelector('[data-review-more]').hidden = false;
+    }
+  });
+}
+
+function loadReviews(slot) {
+  if (reviewsData !== undefined) return showReviews(slot);
+  reviewsLoading ||= api('/api/reviews')
+    .then((d) => { reviewsData = d && Array.isArray(d.reviews) && (d.reviews.length || d.rating) ? d : null; })
+    .catch(() => { reviewsData = undefined; })
+    .finally(() => { reviewsLoading = null; });
+  reviewsLoading.then(() => showReviews(slot));
+}
+
+function mountReviews(root) {
+  const slot = $('[data-reviews-slot]', root);
+  if (!slot) return;
+  if (!('IntersectionObserver' in window)) return loadReviews(slot);
+  const io = new IntersectionObserver((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    io.disconnect();
+    loadReviews(slot);
+  }, { rootMargin: '600px 0px' });
+  io.observe(slot);
+}
+
 // ---------- Page ----------
 
 export function render() {
   restoreBasket();
-  return closureBar() + hero() + bands() + carte() + services() + expoTeaser() + resto();
+  return closureBar() + hero() + bands() + carte() + services() + expoTeaser() + resto() + reviewsSlot();
 }
 
 function showSlide(index) {
@@ -820,6 +979,7 @@ export function mount(root) {
     carouselTimer = setInterval(() => { if (!document.hidden && !car.matches(':hover, :focus-within')) showSlide(carouselIndex + 1); }, 6000);
   }
   setupTilt(root);
+  mountReviews(root);
   plancheCleanup?.();
   plancheCleanup = mountPlanche($('[data-planche]', root), { burgers: state.planche || [], actions: plancheActions });
   // Statut d'ouverture et horaires du jour, mis à jour chaque minute.
@@ -840,6 +1000,26 @@ export function mount(root) {
 
   root.addEventListener('click', (event) => {
     const t = event.target;
+    // « Voir sur la planche » : le lien remonte en haut (#top), la planche tourne jusqu'au burger.
+    // Avis : texte entier, ou texte d'origine à la place de la traduction de Google.
+    const more = t.closest('[data-review-more]');
+    if (more) {
+      const open = more.closest('.review').classList.toggle('is-open');
+      more.textContent = open ? 'Réduire' : 'Lire la suite';
+      return;
+    }
+    const swap = t.closest('[data-review-swap]');
+    if (swap) {
+      const card = swap.closest('.review');
+      const original = $('[data-review-original]', card);
+      const showOriginal = original.hidden;
+      original.hidden = !showOriginal;
+      $('[data-review-text]', card).hidden = showOriginal;
+      swap.textContent = showOriginal ? 'Voir la traduction' : 'Voir l’original';
+      return;
+    }
+    const show = t.closest('[data-planche-show]');
+    if (show) $('[data-planche]', root)?.dispatchEvent(new CustomEvent('planche:show', { detail: { id: show.dataset.plancheShow } }));
     const nav = t.closest('[data-carousel]');
     if (nav) return showSlide(carouselIndex + (nav.dataset.carousel === 'next' ? 1 : -1));
     const dot = t.closest('[data-carousel-dot]');
