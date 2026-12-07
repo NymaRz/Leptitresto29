@@ -23,7 +23,7 @@ export function render() {
     </section>
     ${total || isAdmin() ? `<section class="wrap expo__grid" aria-label="Galerie des burgers de la semaine">
       ${isAdmin() ? '<div class="expo__add photo-only" data-photo-slot="exhibit:new" data-photo-label="Ajouter un burger à l’exposition"><p>Nouveau burger à exposer</p></div>' : ''}
-      ${list.map((e, i) => `<figure class="expo__item" id="burger-${esc(e.id)}" data-reveal data-photo-slot="exhibit:${e.id}" data-photo-label="Remplacer">
+      ${list.map((e, i) => `<figure class="expo__item${e.cutout ? ' is-cutout' : ''}" id="burger-${esc(e.id)}" data-reveal data-photo-slot="exhibit:${e.id}" data-photo-label="Remplacer">
         <button type="button" class="expo__open" data-open="${i}" aria-label="Agrandir : ${esc(label(e))}"><img src="${esc(safeImage(e.image))}" alt="${esc(label(e))}" loading="${i < 6 ? 'eager' : 'lazy'}" decoding="async"></button>
         <figcaption class="cartel">${caption(e, total - i)}</figcaption>
       </figure>`).join('')}

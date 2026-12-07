@@ -12,10 +12,15 @@
 [build.environment]
   NODE_VERSION = "22"
 
-# Page légale (fichier à part), puis toutes les autres adresses vers l'application.
+# Page légale et affiche (fichiers à part), puis toutes les autres adresses vers l'application.
 [[redirects]]
   from = "/mentions-legales"
   to = "/mentions-legales.html"
+  status = 200
+
+[[redirects]]
+  from = "/affiche-avis"
+  to = "/affiche-avis.html"
   status = 200
 
 [[redirects]]

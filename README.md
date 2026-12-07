@@ -101,6 +101,43 @@ Content-Type: application/json
 - Lecture côté caisse (même jeton) : `GET /api/caisse/v1/creneaux?date=…` (état de chaque créneau), `/reservations?date=…` et `/commandes?date=…` (ce qui a été pris sur le site).
 - Jeton : le plus simple est de le créer dans *Administration → Relier la caisse* (chemin B) ; renouveler le code invalide l'ancien. Il peut aussi être fourni par l'hébergeur (`npx wrangler secret put CAISSE_API_TOKEN`, ou `.dev.vars` en local, non versionné). À transmettre uniquement à L'Addition ou à l'intégrateur.
 
+## Site d'information (réglage actuel)
+
+Le click & collect, la réservation en ligne et les comptes clients restent dans le code, mais **le restaurant les a coupés** (*Administration → Horaires & services*) : le site est une **vitrine d'information**. Quand ces services sont coupés, le site ne montre **aucune invitation à commander, réserver ou créer un compte** : pas de bouton « Commander », « Réserver », « Mon compte » ni « Se connecter » ; la barre du bas sur téléphone devient **Carte · Appeler · Expo · Horaires** ; le bloc d'appel de l'Exposition ne propose que « Voir la carte ». Rallumer un service dans l'admin fait revenir ses boutons.
+
+## Être trouvé sur Google (référencement)
+
+- **Fiche « Restaurant » (schema.org, JSON-LD)** fabriquée par le serveur à chaque page indexable à partir des réglages : nom, adresse, position, téléphone, **horaires réels et fermetures exceptionnelles à venir**, carte complète avec prix (familles de `public/js/menu-groups.js`), réseaux sociaux. **Aucune note Google n'y figure** (interdit par les règles de Google pour ses propres avis).
+- `robots.txt` et `sitemap.xml` (accueil, Exposition, mentions légales) servis par le Worker ; titre et description propres à l'Exposition ; adresse canonique sur chaque page.
+- Pages privées (`/admin`, `/compte`, `/connexion`, affiche) marquées `noindex`.
+- Anciennes adresses (`/index.html`, pages de l'ancien site, barre oblique finale) : **redirection 301** vers la bonne page, pour ne pas perdre ce que Google connaissait.
+- Ces pages passent par le Worker avant les fichiers : `run_worker_first: true` dans `wrangler.jsonc` (en production, `scripts/build-static.mjs` embarque les fichiers et tout passe par `worker.fetch`).
+- Une fois le nom de domaine acheté : déclarer le site dans **Google Search Console** et y soumettre `https://<domaine>/sitemap.xml`.
+
+## Allergènes
+
+- Chaque produit peut porter ses **allergènes parmi les 14 de la réglementation** (`public/js/allergens.js`, partagé par le site, l'admin et le serveur). Sur la carte, une ligne discrète sous chaque plat (« Allergènes : gluten, lait, moutarde ») et une note en bas de la carte qui renvoie vers l'équipe pour toute question.
+- Trois états : **non renseigné** (rien n'est affiché pour ce plat), **liste vérifiée** (avec ou sans allergène), refus de toute valeur inconnue par le serveur.
+- Dans *Administration → La carte* : bandeau « Renseigner les allergènes » qui ouvre **les produits non vérifiés un par un** ; un bouton **« Pré-cocher d'après la description »** propose des cases (simple aide : c'est au restaurant de vérifier, la liste n'est publiée comme vérifiée qu'une fois enregistrée).
+
+## Plus d'avis Google
+
+- Bouton **« Donnez votre avis »** sous les avis de l'accueil, ou en bandeau seul si les avis ne sont pas affichés. Il ouvre directement la fenêtre d'avis de la fiche Google.
+- Lien utilisé : celui collé dans *Administration → Textes du site → Récolter des avis* (le lien « Demander des avis » de la fiche Google, `g.page/…`), sinon un lien fabriqué à partir de la fiche trouvée. Seuls les liens Google en `https` sont acceptés.
+- **Affiche QR imprimable** (`/affiche-avis`, lien depuis l'admin) : une affiche A4, ou 4 cartes de table A6 sur une feuille A4 avec pointillés de découpe. Le QR code est fabriqué dans le navigateur par `public/js/qr.js`, **écrit pour le projet, sans bibliothèque extérieure** (mode octets, correction M, versions 1 à 40) et vérifié par `npm run test:qr` (155 contrôles : valeurs de référence de la norme et relecture complète de chaque code produit).
+
+## Fréquentation (compteur maison, sans cookie)
+
+- À l'ouverture du site, puis à chaque appel, demande d'itinéraire, clic vers les avis ou un réseau social, le navigateur envoie un simple « +1 » (`/api/stats`), **ajouté au total du jour** (table `visit_stats`). **Ni cookie, ni adresse IP, ni identifiant** : aucun bandeau de consentement n'est nécessaire, c'est expliqué dans les mentions légales.
+- Ne comptent pas : les robots, les administrateurs connectés, les pages d'administration et de compte, les envois venant d'un autre site.
+- *Administration → Fréquentation* : visites du jour, des 7 et 30 derniers jours (avec l'écart par rapport à la période d'avant), part des visites sur téléphone, histogramme des 30 jours (info-bulle au survol ou au toucher), appels et itinéraires, tableau détaillé. Les totaux de plus de 400 jours sont effacés.
+
+## Burger de la semaine → Exposition, tout seul
+
+- Le **burger de la semaine** est le premier burger de la planche dont l'étiquette contient « semaine » (étiquette par défaut).
+- **« Poser sur la planche »** un nouveau burger de la semaine le met **en n°1**. Si la planche est pleine, le plus ancien burger de la semaine repart dans la galerie au lieu d'un refus.
+- Quand le burger de la semaine change, **l'ancien rejoint l'Exposition** avec la semaine où il était à l'affiche (même photo, rien à refaire). Une fois par burger, et un échange le jour même (essai, erreur) ne compte pas. Ces entrées se retirent de l'Exposition comme les autres, sans effacer la photo de la galerie.
+
 ## Avis Google
 
 Le bloc « Avis » de l'accueil montre la **note de la fiche Google** (nombre d'avis compris) et **jusqu'à 3 avis de moins d'un an notés 4 ou 5 étoiles, du plus récent au plus ancien**, parmi les 5 que Google renvoie (Google les choisit par pertinence ; il n'existe pas de tri « les plus récents » dans son API). Une phrase sous les avis le dit, avec un lien vers les règles des avis Google.
@@ -123,7 +160,11 @@ Sources : [Place Details (New)](https://developers.google.com/maps/documentation
 | `src/worker.js` | API : comptes, sessions, créneaux, commandes, réservations, services, fermetures, caisse, administration, photos |
 | `migrations/` | Schéma de la base et données de départ |
 | `scripts/create-admin.mjs` | Création du compte administrateur (le mot de passe n'est jamais stocké en clair) |
-| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (206 contrôles), **uniquement en local** |
+| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API et des pages (247 contrôles : comptes, commandes, planche, burger de la semaine, allergènes, avis, fréquentation, référencement…), **uniquement en local** |
+| `scripts/qr-test.mjs` | Vérification du générateur de QR code (`npm run test:qr`, 155 contrôles) |
+| `public/js/allergens.js`, `menu-groups.js` | Les 14 allergènes et les familles de la carte, partagés par le site et le serveur |
+| `public/js/qr.js`, `affiche.js`, `public/affiche-avis.html` | Générateur de QR code maison et affiche « Donnez votre avis » |
+| `public/js/stats.js` | Compteur de visites maison (côté navigateur) |
 | `scripts/build-plan.mjs` | Dessine le plan de « Nous trouver » (`public/photos/plan-fouesnant.svg`) à partir d'un export OpenStreetMap (Overpass) et donne la position du resto à reporter dans `PLAN_SPOT` (`public/js/pages/home.js`). Données © contributeurs OpenStreetMap, licence ODbL, crédit affiché sur le plan |
 
 Sécurité :

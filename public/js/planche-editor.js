@@ -204,11 +204,11 @@ export function newBurger({ products = [], boardCount = 0, onSaved, file = null 
     <form class="beditor__step beditor__info" data-step="info" hidden novalidate>
       <div class="beditor__preview"><div class="beditor__plate"><img alt="" data-final></div></div>
       <div>${infoFields({}, products)}
-        ${full ? `<p class="beditor__full">${icon('lock', 16)}La planche est pleine (${MAX_BOARD} burgers). Celui-ci sera gardé dans la galerie : retirez un burger de la planche pour le poser.</p>` : ''}
+        ${full ? `<p class="beditor__full">${icon('lock', 16)}La planche est pleine (${MAX_BOARD} burgers). Un « Burger de la semaine » s’y pose quand même en n°1 : le plus ancien burger de la semaine de la planche retourne dans la galerie.</p>` : ''}
         <div class="dialog__actions beditor__bar">
           <button type="button" class="btn btn--ghost" data-back-cut>Retoucher</button>
           <button type="submit" class="btn ${full ? 'btn--ink' : 'btn--ghost'}" data-save="gallery">Garder dans la galerie</button>
-          ${full ? '' : '<button type="submit" class="btn btn--gold" data-save="board">Poser sur la planche</button>'}
+          <button type="submit" class="btn btn--gold" data-save="board">Poser sur la planche</button>
         </div>
       </div>
     </form>`);
@@ -464,8 +464,11 @@ export function newBurger({ products = [], boardCount = 0, onSaved, file = null 
       form.set('width', String(st.final.width));
       form.set('height', String(st.final.height));
       form.set('onBoard', toBoard ? 'true' : 'false');
-      await busy(event.submitter, () => api('/api/admin/burgers', { method: 'POST', body: form }));
-      toast(toBoard ? `${info.name} est posé sur la planche.` : `${info.name} est rangé dans la galerie.`);
+      const res = await busy(event.submitter, () => api('/api/admin/burgers', { method: 'POST', body: form }));
+      const weekly = /semaine/i.test(info.label || 'Burger de la semaine');
+      toast(!toBoard ? `${info.name} est rangé dans la galerie.`
+        : weekly ? `${info.name} est le nouveau burger de la semaine (n°1 de la planche).${res?.exhibited ? ` ${res.exhibited} rejoint l’Exposition.` : ''}`
+          : `${info.name} est posé sur la planche.`);
       dialog.close();
       onSaved?.();
     } catch (err) { toast(err.message, 'error'); }

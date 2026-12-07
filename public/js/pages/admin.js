@@ -5,10 +5,12 @@ import { api } from '../api.js';
 import { state, loadPublic } from '../store.js';
 import { shrinkImage } from '../photo-edit.js';
 import { newBurger, editBurgerInfo } from '../planche-editor.js';
+import { ALLERGENS, allergenText, suggestAllergens } from '../allergens.js';
 
 const SECTIONS = [
   { group: 'Au quotidien', items: [
     { id: '', label: 'Aujourd’hui', icon: 'home' },
+    { id: 'frequentation', label: 'Fréquentation', icon: 'chart' },
     { id: 'cuisine', label: 'Cuisine en direct', icon: 'flame' },
     { id: 'clients', label: 'Clients', icon: 'users' },
   ] },
@@ -31,7 +33,7 @@ const CATEGORY_LABELS = { BURGER: 'Burgers, plats & formules', ACCOMPAGNEMENT: '
 const BLOCK_LABELS = { all: 'Tables et à emporter', reservation: 'Tables seulement', pickup: 'À emporter seulement' };
 
 const MAX_BOARD = 6;
-const data = { burgers: [], section: '', addingProduct: false, period: 'day', date: parisNow().date, overview: null, kitchen: null, products: [], blocks: [], caisse: null, editing: null, exhibits: [], chift: null, chiftLocations: [], google: null, googleCandidates: [] };
+const data = { burgers: [], section: '', addingProduct: false, allergenWalk: false, period: 'day', date: parisNow().date, overview: null, kitchen: null, products: [], blocks: [], caisse: null, editing: null, exhibits: [], chift: null, chiftLocations: [], google: null, googleCandidates: [] };
 
 // ---------- Alertes de la cuisine (son et notification) ----------
 
@@ -79,6 +81,7 @@ export async function load(path) {
   if (data.section === 'contenu' || data.section === 'carrousel') tasks.push(loadPublic());
   if (data.section === 'contenu') tasks.push(api('/api/admin/google').then((r) => { data.google = r; }));
   if (data.section === 'exposition') tasks.push(api('/api/admin/exhibits').then((r) => { data.exhibits = r.exhibits; }));
+  if (data.section === 'frequentation') tasks.push(api('/api/admin/stats').then((r) => { data.stats = r; }));
   await Promise.all(tasks);
 }
 
@@ -752,12 +755,117 @@ function chiftInner() {
     </details>`;
 }
 
+// ---------- Fréquentation ----------
+
+const nf = (n) => n.toLocaleString('fr-FR');
+const sum = (days, key) => days.reduce((s, d) => s + (d[key] || 0), 0);
+const dayLabel = (date, opts) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'UTC', ...opts }).format(new Date(date + 'T12:00:00Z'));
+
+// Évolution par rapport à la période d'avant : signe, flèche et mot, jamais la couleur seule.
+function delta(now, before, period) {
+  if (!before) return now ? `<span class="stat__delta">nouveau sur ${period}</span>` : '';
+  const pct = Math.round(((now - before) / before) * 100);
+  if (!pct) return `<span class="stat__delta">stable vs ${period} d’avant</span>`;
+  return `<span class="stat__delta ${pct > 0 ? 'is-up' : 'is-down'}">${pct > 0 ? '▲ +' : '▼ −'}${Math.abs(pct)} % vs ${period} d’avant</span>`;
+}
+
+function statTile(label, value, extra = '', hero = false) {
+  return `<div class="stat${hero ? ' stat--hero' : ''}"><p class="stat__label">${esc(label)}</p><p class="stat__value">${value}</p>${extra}</div>`;
+}
+
+// Visites par jour : une colonne par jour, valeur au survol ou au clavier.
+function visitsChart(days) {
+  const max = Math.max(...days.map((d) => d.visit));
+  if (!max) return '<p class="hint">Pas encore de visite comptée : les chiffres arrivent dès les premières ouvertures du site.</p>';
+  const raw = max / 4;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const step = Math.max(1, [1, 2, 5, 10].find((n) => n * pow >= raw) * pow);
+  const top = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let v = 0; v <= top; v += step) ticks.push(v);
+  return `<div class="vchart" role="group" aria-label="Visites par jour sur 30 jours">
+    <div class="vchart__grid" aria-hidden="true">${ticks.map((v) => `<span style="bottom:${(v / top) * 100}%"><b>${nf(v)}</b></span>`).join('')}</div>
+    <div class="vchart__bars">${days.map((d, i) => {
+      const tip = `${dayLabel(d.date, { weekday: 'short', day: 'numeric', month: 'short' })} · ${nf(d.visit)} visite${d.visit > 1 ? 's' : ''}`;
+      const edge = i < 4 ? ' is-start' : i > days.length - 5 ? ' is-end' : '';
+      const monday = new Date(d.date + 'T12:00:00Z').getUTCDay() === 1;
+      return `<button type="button" class="vchart__col${edge}" data-tip="${esc(tip)}" aria-label="${esc(tip)}"><span class="vchart__bar" style="height:${(d.visit / top) * 100}%"></span>${monday ? `<small>${esc(dayLabel(d.date, { day: 'numeric', month: 'short' }))}</small>` : ''}</button>`;
+    }).join('')}</div>
+  </div>`;
+}
+
+function frequentation() {
+  const s = data.stats;
+  if (!s) return head('Le site', 'La fréquentation.', '') + '<p class="hint">Chargement…</p>';
+  const days = s.days;
+  const last30 = days.slice(-30);
+  const prev30 = days.slice(-60, -30);
+  const last7 = days.slice(-7);
+  const prev7 = days.slice(-14, -7);
+  const today = days[days.length - 1];
+  const v30 = sum(last30, 'visit');
+  const phone = v30 ? Math.round((sum(last30, 'visit_mobile') / v30) * 100) : 0;
+  const actions = [
+    ['call', 'Appels', 'Touché un numéro de téléphone'],
+    ['directions', 'Itinéraires', 'Ouvert le plan pour venir'],
+    ['review', 'Avis Google', 'Cliqué « Donnez votre avis »'],
+    ['social', 'Réseaux sociaux', 'Ouvert Instagram ou Facebook'],
+  ];
+  return `${head('Le site', 'La fréquentation.', 'Combien de personnes ouvrent le site et ce qu’elles y font. Compté sans cookie ni donnée personnelle : vos propres visites (connecté à l’admin) et les robots ne comptent pas.')}
+    <section class="stat-row" aria-label="Visites du site">
+      ${statTile('Visites sur 30 jours', nf(v30), delta(v30, sum(prev30, 'visit'), '30 jours'), true)}
+      ${statTile('Sur 7 jours', nf(sum(last7, 'visit')), delta(sum(last7, 'visit'), sum(prev7, 'visit'), '7 jours'))}
+      ${statTile('Aujourd’hui', nf(today.visit))}
+      ${statTile('Depuis un téléphone', v30 ? `${phone} %` : '–', '<span class="stat__delta">des visites sur 30 jours</span>')}
+    </section>
+    <section class="card">
+      <header class="card__head"><h2>Visites par jour</h2><p>30 derniers jours · survolez ou touchez une colonne pour le détail</p></header>
+      ${visitsChart(last30)}
+    </section>
+    <section class="card">
+      <header class="card__head"><h2>Ce que font les visiteurs</h2><p>30 derniers jours</p></header>
+      <ul class="stat-actions">${actions.map(([k, label, hint]) => `<li><strong>${nf(sum(last30, k))}</strong><span>${esc(label)}</span><small>${esc(hint)} · ${nf(sum(last7, k))} sur 7 jours</small></li>`).join('')}</ul>
+    </section>
+    <details class="card doc">
+      <summary class="card__head"><h2>Le détail jour par jour</h2></summary>
+      <div class="table-scroll"><table class="stat-table">
+        <thead><tr><th scope="col">Jour</th><th scope="col">Visites</th><th scope="col">Téléphone</th><th scope="col">Appels</th><th scope="col">Itinéraires</th><th scope="col">Avis</th><th scope="col">Réseaux</th></tr></thead>
+        <tbody>${[...last30].reverse().map((d) => `<tr><th scope="row">${esc(dayLabel(d.date, { weekday: 'short', day: 'numeric', month: 'short' }))}</th>${['visit', 'visit_mobile', 'call', 'directions', 'review', 'social'].map((k) => `<td>${nf(d[k])}</td>`).join('')}</tr>`).join('')}</tbody>
+      </table></div>
+    </details>`;
+}
+
 // ---------- Carte ----------
+
+// Produits visibles sur le site dont les allergènes restent à renseigner, dans l'ordre de la page.
+function allergenTodo() {
+  return Object.keys(CATEGORY_LABELS).flatMap((c) => data.products.filter((x) => x.category === c))
+    .filter((x) => x.available && x.slug !== 'le-gourmand' && !Array.isArray(x.allergens));
+}
+
+function allergenStatus(x) {
+  if (!Array.isArray(x.allergens)) return x.slug === 'le-gourmand' ? '' : '<span class="prow__allergens is-todo">Allergènes à renseigner</span>';
+  return `<span class="prow__allergens">${x.allergens.length ? `Allergènes : ${esc(allergenText(x.allergens))}` : 'Aucun des 14 allergènes majeurs'}</span>`;
+}
+
+function allergenFields(p) {
+  const walk = data.allergenWalk && p && !Array.isArray(p.allergens);
+  const checked = new Set(Array.isArray(p?.allergens) ? p.allergens : walk ? suggestAllergens(p) : []);
+  return `<fieldset class="allergen-field form-grid__wide">
+    <legend>Allergènes <small>les 14 du règlement européen</small></legend>
+    ${walk ? `<p class="allergen-field__hint">${icon('flag', 16)}<span>Pré-coché d’après la description : vérifiez avec vos recettes (pain, sauces, panure, fromage…), corrigez, puis validez.</span></p>` : ''}
+    <div class="allergen-grid">${ALLERGENS.map((a) => `<label class="check-pill"><input type="checkbox" name="allergen" value="${a.id}" ${checked.has(a.id) ? 'checked' : ''}><span>${esc(a.label)}</span></label>`).join('')}</div>
+    <div class="allergen-field__foot">
+      <label class="check-pill check-pill--ok"><input type="checkbox" name="allergensVerified" ${Array.isArray(p?.allergens) || walk ? 'checked' : ''}><span>${icon('check', 16)}Liste vérifiée : l’afficher sur le site</span></label>
+      <button type="button" class="btn btn--sm btn--ghost" data-suggest-allergens>${icon('bolt', 16)}Pré-cocher d’après la description</button>
+    </div>
+  </fieldset>`;
+}
 
 function productRow(x) {
   return `<li class="row prow${x.available ? '' : ' is-off'}" data-search="${esc(`${x.name} ${x.description}`.toLowerCase())}">
     <div class="row__thumb" data-photo-slot="product:${x.id}" data-photo-label="${x.image ? 'Changer' : 'Photo'}" ${x.image ? 'data-photo-removable="1"' : ''}>${x.image ? `<img src="${esc(safeImage(x.image))}" alt="" loading="lazy">` : icon('image', 20)}</div>
-    <div class="row__body"><strong>${esc(x.name)} <span class="prow__price">${money(x.priceCents)}</span></strong><span class="prow__desc">${esc(x.description)}</span></div>
+    <div class="row__body"><strong>${esc(x.name)} <span class="prow__price">${money(x.priceCents)}</span></strong><span class="prow__desc">${esc(x.description)}</span>${allergenStatus(x)}</div>
     <div class="row__side">
       <label class="mini-switch mini-switch--text" title="Montrer ou cacher sur le site"><input type="checkbox" role="switch" data-toggle-product="${x.id}" ${x.available ? 'checked' : ''} aria-label="${esc(x.name)} en vente"><span class="switch" aria-hidden="true"></span><span>${x.available ? 'En vente' : 'Masqué'}</span></label>
       ${x.available ? `<label class="check-pill check-pill--danger" title="Bloqué jusqu’à demain"><input type="checkbox" data-soldout="${x.id}" ${x.soldOut ? 'checked' : ''}><span>Épuisé aujourd’hui</span></label>` : ''}
@@ -770,23 +878,28 @@ function productRow(x) {
 function carte() {
   const p = data.editing ? data.products.find((x) => x.id === data.editing) : null;
   const open = Boolean(p) || data.addingProduct;
+  const todo = allergenTodo();
+  const walk = data.allergenWalk && p && !Array.isArray(p.allergens);
   return `${head('Le site', 'La carte.', '« En vente » montre ou cache un produit sur le site. « Épuisé aujourd’hui » le bloque jusqu’à demain. Pour la photo, glissez une image sur la vignette.')}
+    ${todo.length && !walk ? `<div class="allergen-todo">${icon('flag', 18)}<p><strong>${todo.length} produit${todo.length > 1 ? 's' : ''} sans allergènes renseignés.</strong> Sur le site, une note invite les clients à vous demander la composition. Comptez environ 10 minutes pour tout faire.</p>
+      <button type="button" class="btn btn--sm btn--ink" data-allergen-walk>Renseigner les allergènes</button></div>` : ''}
     <div class="toolbar">
       <label class="search-field">${icon('search', 18)}<input type="search" id="product-filter" placeholder="Rechercher un produit" aria-label="Rechercher un produit"></label>
       ${open ? '' : `<button type="button" class="btn btn--ink" data-add-product>${icon('plus', 18)}Ajouter un produit</button>`}
     </div>
     <form class="card" id="product-form" ${open ? '' : 'hidden'}>
-      <header class="card__head"><h2>${p ? `Modifier « ${esc(p.name)} »` : 'Nouveau produit'}</h2></header>
+      <header class="card__head"><h2>${p ? `Modifier « ${esc(p.name)} »` : 'Nouveau produit'}</h2>${walk ? `<p>Allergènes : encore ${todo.length} produit${todo.length > 1 ? 's' : ''}</p>` : ''}</header>
       <div class="form-grid">
         <label class="field"><span>Nom</span><input name="name" required maxlength="100" value="${esc(p?.name || '')}"></label>
         <label class="field"><span>Catégorie</span><select class="select" name="category">${Object.entries(CATEGORY_LABELS).map(([v, l]) => `<option value="${v}" ${p?.category === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
         <label class="field"><span>Prix (€)</span><input name="priceEuros" required type="number" step="0.01" min="0" max="1000" value="${p ? (p.priceCents / 100).toFixed(2) : ''}"></label>
         <label class="field form-grid__wide"><span>Description</span><textarea name="description" required maxlength="350" rows="2">${esc(p?.description || '')}</textarea></label>
+        ${allergenFields(p)}
       </div>
       <div class="form-actions">
         <label class="check-pill"><input type="checkbox" name="available" ${!p || p.available ? 'checked' : ''}><span>En vente sur le site</span></label>
-        <button type="button" class="btn btn--ghost btn--sm" data-cancel-edit>Annuler</button>
-        <button class="btn btn--ink">${p ? 'Enregistrer' : 'Ajouter le produit'}</button>
+        <button type="button" class="btn btn--ghost btn--sm" data-cancel-edit>${walk ? 'Arrêter' : 'Annuler'}</button>
+        <button class="btn btn--ink">${walk ? `Valider${todo.length > 1 ? ' et suivant' : ''}` : p ? 'Enregistrer' : 'Ajouter le produit'}</button>
       </div>
     </form>
     ${Object.entries(CATEGORY_LABELS).map(([category, label]) => {
@@ -827,7 +940,8 @@ function contenu() {
       </div>
       <button class="btn btn--ink">Mettre à jour le site</button>
     </form>
-    ${googleCard()}`;
+    ${googleCard()}
+    ${reviewAskCard()}`;
 }
 
 // Avis Google : seule la clé et l'identifiant de la fiche sont enregistrés, les avis sont demandés à Google à chaque visite.
@@ -871,6 +985,28 @@ function googleCard() {
       </ol>
       <p class="tiny">Prudent : dans la console Google, « Facturation » → « Budgets et alertes », créez un budget de 1 € pour être prévenu au moindre centime.</p>
     </details>
+  </form>`;
+}
+
+// Récolter des avis : lien Google « Demander des avis », bouton sur le site et affiche QR à imprimer.
+function reviewAskCard() {
+  const g = data.google;
+  if (!g) return '';
+  const custom = g.config.reviewUrl || '';
+  const link = g.reviewLink || '';
+  return `<form class="card" id="review-link-form" autocomplete="off">
+    <header class="card__head"><h2>Récolter des avis</h2></header>
+    <p class="chift-status">${link ? '<span class="badge badge--ok">Bouton « Donnez votre avis » affiché sur le site</span>' : '<span class="badge badge--wait">Lien à coller</span>'}</p>
+    <div class="stack">
+      <p class="tiny">Avec un lien d’avis, l’accueil montre un bouton « Donnez votre avis », et vous pouvez imprimer une affiche avec un QR code pour le comptoir ou les tables. Les clients contents laissent volontiers un avis quand on leur tend le lien.</p>
+      <label class="field"><span>Lien « Demander des avis » de votre fiche Google</span><input name="reviewUrl" type="url" inputmode="url" maxlength="500" spellcheck="false" value="${esc(custom)}" placeholder="https://g.page/r/…/review"></label>
+      <p class="tiny">${custom ? 'Lien collé depuis votre fiche Google.' : link ? `Sans lien collé, le site utilise celui fabriqué à partir de votre fiche Google : <a href="${esc(link)}" target="_blank" rel="noopener">tester ce lien</a>.` : 'Où le trouver : sur Google, cherchez « P’tit Resto 29 » en étant connecté au compte du resto → « Demander des avis » → « Copier le lien ».'}</p>
+      <div class="form-actions">
+        <button class="btn btn--ink">Enregistrer le lien</button>
+        ${link ? `<a class="btn btn--ghost" href="${esc(link)}" target="_blank" rel="noopener">${icon('external', 18)}Tester</a>
+        <a class="btn btn--gold" href="/affiche-avis" target="_blank" rel="noopener">${icon('printer', 18)}Imprimer l’affiche QR</a>` : ''}
+      </div>
+    </div>
   </form>`;
 }
 
@@ -919,7 +1055,7 @@ function planche() {
   const board = onBoard();
   const stored = data.burgers.filter((b) => !b.position);
   const full = board.length >= MAX_BOARD;
-  return `${head('Le site', 'La planche des burgers.', `Les burgers qui tournent sur la planche, en haut de l’accueil : ${MAX_BOARD} au plus. Chaque burger détouré reste rangé dans la galerie, prêt à revenir.`)}
+  return `${head('Le site', 'La planche des burgers.', `Les burgers qui tournent sur la planche, en haut de l’accueil : ${MAX_BOARD} au plus. Chaque burger détouré reste rangé dans la galerie, prêt à revenir. Le burger de la semaine se pose en n°1 : quand un nouveau prend sa place, l’ancien rejoint tout seul l’Exposition.`)}
     <ol class="howto-steps"><li><b>1</b>« Nouveau burger » : une photo, le fond part tout seul</li><li><b>2</b>Un coup de gomme si besoin, puis son nom</li><li><b>3</b>Posez-le sur la planche ou gardez-le pour plus tard</li></ol>
     <section class="card">
       <header class="card__head card__head--row">
@@ -1010,7 +1146,7 @@ function compte() {
 // ---------- Rendu ----------
 
 function sectionHtml() {
-  return { '': dashboard, cuisine, clients, creneaux, liaison, caisse, carte, contenu, planche, carrousel, exposition, compte }[data.section]();
+  return { '': dashboard, frequentation, cuisine, clients, creneaux, liaison, caisse, carte, contenu, planche, carrousel, exposition, compte }[data.section]();
 }
 
 function layout() {
@@ -1354,7 +1490,24 @@ export function mount(root) {
     if (delBlock) return run(delBlock, () => api(`/api/admin/blocks/${delBlock.dataset.deleteBlock}`, { method: 'DELETE' }), 'Créneau rouvert.');
     const edit = t.closest('[data-edit-product]');
     if (edit) { data.editing = edit.dataset.editProduct; root.innerHTML = layout(); $('#product-form', root).scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
-    if (t.closest('[data-cancel-edit]')) { data.editing = null; data.addingProduct = false; root.innerHTML = layout(); return; }
+    if (t.closest('[data-cancel-edit]')) { data.editing = null; data.addingProduct = false; data.allergenWalk = false; root.innerHTML = layout(); return; }
+    if (t.closest('[data-allergen-walk]')) {
+      const first = allergenTodo()[0];
+      if (!first) return;
+      data.allergenWalk = true;
+      data.addingProduct = false;
+      data.editing = first.id;
+      root.innerHTML = layout();
+      $('#product-form', root)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (t.closest('[data-suggest-allergens]')) {
+      const form = t.closest('form');
+      const picks = new Set(suggestAllergens({ name: form.elements.name.value, description: form.elements.description.value }));
+      $$('[name=allergen]', form).forEach((box) => { box.checked = picks.has(box.value); });
+      toast(picks.size ? 'Pré-coché d’après la description : vérifiez avant d’enregistrer.' : 'Aucun allergène repéré dans la description : vérifiez quand même la recette.');
+      return;
+    }
     const delProduct = t.closest('[data-delete-product]');
     if (delProduct) {
       const product = data.products.find((x) => x.id === delProduct.dataset.deleteProduct);
@@ -1404,6 +1557,7 @@ export function mount(root) {
       if (info) info.textContent = n ? `${n} photo${n > 1 ? 's' : ''} choisie${n > 1 ? 's' : ''}` : 'PNG, JPEG ou WebP · plusieurs à la fois';
       return;
     }
+    if (t.matches('[name=allergen]') && event.isTrusted) { const v = t.form?.elements.allergensVerified; if (v) v.checked = true; return; }
     if (t.matches('#caisse-form [role=switch], #chift-form [role=switch]')) { t.closest('.switch-card')?.classList.toggle('is-on', t.checked); return; }
     if (t.matches('[data-service]') && !t.closest('form') && t.dataset.service !== 'requireValidation') {
       const on = t.checked;
@@ -1511,12 +1665,21 @@ export function mount(root) {
     }
     if (form.id === 'product-form') {
       const editing = data.editing;
-      const body = { name: fd.get('name'), category: fd.get('category'), description: fd.get('description'), priceCents: Math.round(Number(fd.get('priceEuros')) * 100), available: fd.has('available') };
+      const body = {
+        name: fd.get('name'), category: fd.get('category'), description: fd.get('description'), priceCents: Math.round(Number(fd.get('priceEuros')) * 100), available: fd.has('available'),
+        allergens: fd.has('allergensVerified') ? fd.getAll('allergen') : null,
+      };
+      const next = data.allergenWalk ? allergenTodo().find((x) => x.id !== editing) : null;
       return run(button, async () => {
         await api(`/api/admin/products${editing ? '/' + editing : ''}`, { method: editing ? 'PATCH' : 'POST', body });
-        data.editing = null;
+        data.editing = next ? next.id : null;
         data.addingProduct = false;
-      }, editing ? 'Produit enregistré.' : 'Produit ajouté à la carte.');
+        data.allergenWalk = Boolean(next);
+        if (!next && editing && body.allergens) setTimeout(() => toast('Tous les allergènes de la carte sont renseignés. Merci !'), 1200);
+      }, editing ? (data.allergenWalk ? `« ${body.name} » validé.` : 'Produit enregistré.') : 'Produit ajouté à la carte.');
+    }
+    if (form.id === 'review-link-form') {
+      return run(button, () => api('/api/admin/google/review-link', { method: 'PATCH', body: { reviewUrl: String(fd.get('reviewUrl') || '') } }), 'Lien d’avis enregistré.');
     }
     if (form.id === 'google-form') {
       const body = { enabled: fd.has('enabled'), apiKey: String(fd.get('apiKey') || '').trim() };

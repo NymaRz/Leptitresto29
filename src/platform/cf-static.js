@@ -31,7 +31,8 @@ export const staticAssets = {
     let path;
     try { path = decodeURIComponent(url.pathname); } catch { path = url.pathname; }
     if (path.endsWith('/')) path += 'index.html';
-    if (path === '/mentions-legales') path = '/mentions-legales.html';
+    // Pages à part (mentions légales, affiche) : adresse sans « .html ».
+    if (!FILES[path] && FILES[path + '.html'] && path !== '/index') path += '.html';
     let file = FILES[path];
     if (!file) {
       // Une adresse de fichier inconnue est une vraie 404 ; toute autre adresse est une page de l'application.

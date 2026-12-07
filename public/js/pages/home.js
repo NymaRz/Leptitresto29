@@ -5,6 +5,7 @@ import { api } from '../api.js';
 import { state, menuGroups, gourmandProduct } from '../store.js';
 import { refreshTracker } from '../tracker.js';
 import { plancheHtml, mountPlanche } from '../planche.js';
+import { allergenText } from '../allergens.js';
 
 // ---------- État de la page ----------
 
@@ -292,9 +293,20 @@ function dishHtml(p, gourmand) {
     <div class="dish__body">
       <div class="dish__line"><h4>${esc(p.name)}${gourmand ? '<sup aria-label="Option Gourmand disponible">*</sup>' : ''}</h4><span class="dish__dots" aria-hidden="true"></span><span class="dish__price">${money(p.priceCents)}</span></div>
       ${weeklyLine(p)}
+      ${p.allergens?.length ? `<p class="dish__allergens"><span>Allergènes</span>${esc(allergenText(p.allergens))}</p>` : ''}
       ${soldOutTag(p)}
     </div>
   </article>`;
+}
+
+// Note sous la carte : honnête selon ce que le restaurant a déjà renseigné (rien n'est deviné).
+function allergenNote() {
+  const list = state.products.filter((p) => p.slug !== 'le-gourmand');
+  const filled = list.filter((p) => Array.isArray(p.allergens)).length;
+  const text = !filled ? 'Allergie ou intolérance ? Demandez-nous la composition des plats, on vous répond avant de commander.'
+    : filled === list.length ? 'Les 14 allergènes majeurs sont indiqués sous chaque plat qui en contient. Un doute ? Demandez-nous.'
+      : 'Allergènes indiqués sous les plats déjà renseignés. Pour les autres, demandez-nous la composition avant de commander.';
+  return `<p class="board__allergens">${icon('flag', 16)}<span>${text}</span></p>`;
 }
 
 function menuPanel(group) {
@@ -318,6 +330,7 @@ function carte() {
         <div class="board__top"><span class="board__count">${state.products.filter((p) => p.slug !== 'le-gourmand').length} produits maison</span></div>
         <div data-menu-tabs>${tabs(groups, menuGroup, 'data-menu-tab', 'Familles de la carte')}</div>
         <div class="menu" id="menu-panel" role="tabpanel" aria-live="polite">${menuPanel(groups.find((g) => g.id === menuGroup))}</div>
+        ${allergenNote()}
       </div>
     </div>
   </section>`;
@@ -510,7 +523,7 @@ const callBandShown = () => !state.services.clickCollect.enabled || !state.servi
 const CALL_BANDS = {
   order: { id: 'commander', ask: 'Un burger à emporter ?', note: 'La commande en ligne fait une pause : un coup de fil suffit, on vous prépare tout.' },
   table: { id: 'reserver', ask: 'Une table à réserver ?', note: 'La réservation en ligne fait une pause : appelez-nous, on vous garde une place.' },
-  both: { id: 'commander', also: 'reserver', ask: 'À emporter ou sur place ?', note: 'Les commandes et réservations en ligne font une pause : un coup de fil suffit, on s’occupe de tout.' },
+  both: { id: 'commander', also: 'reserver', ask: 'À emporter ou sur place ?', note: 'Un coup de fil suffit : on prépare vos burgers à emporter ou on vous garde une table.' },
 };
 function callBand(kind) {
   const c = state.content;
@@ -735,7 +748,7 @@ function expoTeaser() {
       ${sectionHead('L’exposition', 'Les burgers de la semaine', 'passés.', 'Une nouvelle recette chaque semaine. Faites défiler, ou visitez toute la galerie.', 'section__head--split')}
     </div>
     <div class="rail" data-reveal>
-      <div class="rail__track">${list.map((e, i) => `<a href="/exposition#burger-${esc(e.id)}" class="rail__item"><img src="${esc(safeImage(e.image))}" alt="${esc(e.title || 'Burger de la semaine')}" loading="lazy" decoding="async"><b class="rail__num">N°${String(i + 1).padStart(2, '0')}</b><span>${esc(e.title || 'Burger de la semaine')}</span></a>`).join('')}
+      <div class="rail__track">${list.map((e, i) => `<a href="/exposition#burger-${esc(e.id)}" class="rail__item${e.cutout ? ' rail__item--cutout' : ''}"><img src="${esc(safeImage(e.image))}" alt="${esc(e.title || 'Burger de la semaine')}" loading="lazy" decoding="async"><b class="rail__num">N°${String(i + 1).padStart(2, '0')}</b><span>${esc(e.title || 'Burger de la semaine')}</span></a>`).join('')}
         <a href="/exposition" class="rail__item rail__item--more"><strong data-count="${state.exhibits.length}">${state.exhibits.length}</strong><span>burgers exposés</span><em>Voir la galerie ${icon('arrow', 16)}</em></a>
       </div>
     </div>
@@ -792,12 +805,12 @@ function resto() {
           <div class="bento__title">${icon('pin', 18)}<h3>Nous trouver</h3></div>
           <p>${esc(c.address)}</p>
           <div class="plan">
-            <a class="plan__map" href="${esc(mapsHref())}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">
+            <a class="plan__map" href="${esc(mapsHref())}" target="_blank" rel="noopener" data-stat="directions" tabindex="-1" aria-hidden="true">
               <img src="/photos/plan-fouesnant.svg" alt="" width="640" height="360" loading="lazy" decoding="async">
               <span class="plan__dot" style="left:${PLAN_SPOT.left}%;top:${PLAN_SPOT.top}%"></span>
               <span class="plan__pin" style="left:${PLAN_SPOT.left}%;top:${PLAN_SPOT.top}%"><img src="/brand/logo-rond.webp" alt="" width="38" height="38"></span>
             </a>
-            <div class="bento__actions plan__actions"><a class="btn btn--ink btn--sm" href="${esc(mapsHref())}" target="_blank" rel="noopener">${icon('external', 16)}Itinéraire</a>${callBandShown() ? '' : `<a class="btn btn--ghost btn--sm" href="${telHref()}">${icon('phone', 16)}${esc(c.phone)}</a>`}</div>
+            <div class="bento__actions plan__actions"><a class="btn btn--ink btn--sm" href="${esc(mapsHref())}" target="_blank" rel="noopener" data-stat="directions">${icon('external', 16)}Itinéraire</a>${callBandShown() ? '' : `<a class="btn btn--ghost btn--sm" href="${telHref()}">${icon('phone', 16)}${esc(c.phone)}</a>`}</div>
             <small class="plan__credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></small>
           </div>
         </div>
@@ -871,6 +884,7 @@ function reviewsHtml(d) {
         ${scoreBlock}
       </header>
       ${d.reviews.length ? `<ul class="reviews__list" role="list">${d.reviews.map(reviewCard).join('')}</ul>` : ''}
+      ${reviewAsk('reviews__ask')}
       <p class="reviews__notice">${d.reviews.length
         ? 'Avis publiés depuis moins d’un an et notés 4 ou 5 étoiles, du plus récent au plus ancien, parmi ceux que Google met en avant sur notre fiche.'
         : 'Retrouvez tous les avis de nos clients sur notre fiche.'} Le site ne modifie pas les avis. <a href="https://support.google.com/contributionpolicy/answer/7422880" target="_blank" rel="noopener">Règles des avis Google</a></p>
@@ -878,12 +892,24 @@ function reviewsHtml(d) {
   </section>`;
 }
 
-const reviewsSlot = () => (state.reviewsEnabled ? '<div class="reviews-slot" data-reviews-slot></div>' : '');
+// Invitation à laisser un avis : sous les avis, ou seule quand les avis ne sont pas affichés.
+function reviewAsk(cls) {
+  if (!state.reviewUrl) return '';
+  return `<div class="${cls}">
+    ${stars(5, '', 22).replace('role="img" aria-label=""', 'aria-hidden="true"')}
+    <p><strong>Vous vous êtes régalés ?</strong> Un avis sur Google aide les gens du coin à nous trouver. Ça prend une minute.</p>
+    <a class="btn btn--gold" href="${esc(state.reviewUrl)}" target="_blank" rel="noopener" data-stat="review">${icon('star', 18)}Donnez votre avis</a>
+  </div>`;
+}
+const reviewBand = () => (state.reviewUrl ? `<section class="section section--tint review-band" aria-label="Laisser un avis Google"><div class="wrap">${reviewAsk('reviews__ask reviews__ask--solo')}</div></section>` : '');
+
+const reviewsSlot = () => (state.reviewsEnabled ? '<div class="reviews-slot" data-reviews-slot></div>' : reviewBand());
 
 function showReviews(slot) {
-  if (!slot?.isConnected || !reviewsData) return;
+  if (!slot?.isConnected) return;
   const wrap = document.createElement('div');
-  wrap.innerHTML = reviewsHtml(reviewsData);
+  wrap.innerHTML = reviewsData ? reviewsHtml(reviewsData) : reviewBand();
+  if (!wrap.firstElementChild) return;
   const section = wrap.firstElementChild;
   slot.replaceWith(section);
   requestAnimationFrame(() => {

@@ -12,6 +12,7 @@
     "admin:turso": "node scripts/create-admin.mjs --turso",
     "db:migrate:turso": "node scripts/turso-migrate.mjs",
     "test": "node scripts/smoke-test.mjs",
+    "test:qr": "node scripts/qr-test.mjs",
     "deploy": "wrangler deploy",
     "deploy:cloudflare": "wrangler deploy -c wrangler.turso.jsonc"
   },

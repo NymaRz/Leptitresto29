@@ -3,6 +3,9 @@
 // Administration : suivi, clients, services, fermetures, caisse, carte, contenu, carrousel.
 // Caisse (L'Addition ou son intégrateur) : /api/caisse/v1/*, authentifiée par jeton.
 
+import { groupProducts } from '../public/js/menu-groups.js';
+import { cleanAllergens } from '../public/js/allergens.js';
+
 const SESSION_COOKIE = 'pr29_session';
 const SESSION_DAYS = 30;
 const ADMIN_SESSION_HOURS = 12; // session d'administration plus courte
@@ -58,7 +61,8 @@ const DEFAULT_CAISSE = { enabled: false, reservationThreshold: 4, coversThreshol
 // et seuls l'identifiant de la fiche (autorisé) et un compteur d'appels sont gardés.
 // 30 appels par jour au plus : environ 930 par mois, sous les 1 000 appels mensuels gratuits de Google pour les avis.
 const GOOGLE_PLACES_API = 'https://places.googleapis.com/v1';
-const DEFAULT_GOOGLE = { enabled: false, placeId: '' };
+const STAT_EVENTS = new Set(['visit', 'call', 'directions', 'review', 'social']);
+const DEFAULT_GOOGLE = { enabled: false, placeId: '', reviewUrl: '' };
 const REVIEWS_PER_DAY = 30;
 const REVIEW_MAX_AGE_DAYS = 365;
 const REVIEWS_SHOWN = 3;
@@ -352,6 +356,34 @@ async function renumberBoard(env) {
   if (results.length) await env.DB.batch(results.map((r, i) => env.DB.prepare('UPDATE burger_cutouts SET board_position = ? WHERE id = ?').bind(i + 1, r.id)));
 }
 
+// Burger de la semaine : le premier burger de la planche portant cette étiquette.
+// Quand un autre prend sa place, l'ancien rejoint l'Exposition tout seul (une fois par burger),
+// daté de la semaine où il était à l'affiche. Un échange le jour même (erreur, essai) ne compte pas.
+const isWeeklyLabel = (label) => /semaine/i.test(label || 'Burger de la semaine');
+const mondayOf = (date) => addDays(date, -((weekdayOf(date) + 6) % 7));
+
+async function syncWeeklyExpo(env) {
+  const { results } = await env.DB.prepare('SELECT id, label, created_at FROM burger_cutouts WHERE board_position IS NOT NULL ORDER BY board_position').all();
+  const current = results.find((c) => isWeeklyLabel(c.label));
+  if (!current) return; // plus de burger de la semaine posé : on attend le prochain
+  const today = parisNow().date;
+  const known = await getConfig(env, 'weekly', { id: '', since: '' });
+  if (known.id === current.id) return null;
+  let exhibited = null;
+  if (known.id && known.since < today) {
+    const prev = await env.DB.prepare('SELECT id, name, image, object_key FROM burger_cutouts WHERE id = ?').bind(known.id).first();
+    if (prev?.image) {
+      const r = await env.DB.prepare('INSERT OR IGNORE INTO exhibits (id, title, week_of, image, object_key, cutout_id) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(crypto.randomUUID(), prev.name, mondayOf(known.since), prev.image, prev.object_key, prev.id).run();
+      if (r.meta?.changes) exhibited = prev.name;
+    }
+  }
+  // Premier passage : le burger déjà en tête l'est depuis sa création.
+  const since = known.id ? today : String(current.created_at || today).slice(0, 10);
+  await setConfig(env, 'weekly', { id: current.id, since: isValidDate(since) ? since : today });
+  return exhibited;
+}
+
 async function listCutouts(env, { boardOnly = false } = {}) {
   const { results } = await env.DB.prepare(boardOnly
     ? 'SELECT * FROM burger_cutouts WHERE board_position IS NOT NULL ORDER BY board_position LIMIT ?'
@@ -425,8 +457,8 @@ async function storeCutoutImage(env, file) {
 }
 
 async function listExhibits(env) {
-  const { results } = await env.DB.prepare('SELECT id, title, week_of, image FROM exhibits ORDER BY week_of IS NULL, week_of DESC, created_at DESC').all();
-  return results.map((e) => ({ id: e.id, title: e.title, weekOf: e.week_of, image: e.image }));
+  const { results } = await env.DB.prepare('SELECT id, title, week_of, image, cutout_id FROM exhibits ORDER BY week_of IS NULL, week_of DESC, created_at DESC').all();
+  return results.map((e) => ({ id: e.id, title: e.title, weekOf: e.week_of, image: e.image, cutout: Boolean(e.cutout_id) }));
 }
 
 function weekOfInput(value) {
@@ -466,8 +498,14 @@ async function listProducts(env, includeHidden) {
   return results.map((p) => ({
     id: p.id, slug: p.slug, name: p.name, description: p.description, category: p.category,
     priceCents: p.price_cents, available: !!p.available, sortOrder: p.sort_order, image: p.image || null,
-    soldOut: soldOut.has(p.id),
+    soldOut: soldOut.has(p.id), allergens: readAllergens(p.allergens),
   }));
+}
+
+// Allergènes enregistrés : liste (éventuellement vide) si le restaurant l'a validée, sinon null.
+function readAllergens(raw) {
+  if (raw == null) return null;
+  try { return cleanAllergens(JSON.parse(raw)); } catch { return null; }
 }
 
 function slugify(value) {
@@ -486,7 +524,15 @@ function productInput(body) {
     category,
     priceCents,
     available: body.available === true || body.available === 'on' || body.available === 'true',
+    // undefined : inchangés ; null : pas encore renseignés ; liste : validés par le restaurant.
+    allergens: body.allergens === undefined ? undefined : body.allergens === null ? null : allergenList(body.allergens),
   };
+}
+
+function allergenList(value) {
+  const list = cleanAllergens(value);
+  if (!list || list.length !== new Set(value.map(String)).size) throw new HttpError(400, 'Liste d’allergènes invalide.');
+  return list;
 }
 
 // ---------- Créneaux ----------
@@ -626,12 +672,14 @@ async function handleApi(request, env, url) {
       "SELECT date, reason FROM slot_blocks WHERE time IS NULL AND kind = 'all' AND date >= ? AND date <= ? ORDER BY date",
     ).bind(today, addDays(today, 30)).all();
     const photos = await getConfig(env, 'photos', DEFAULT_PHOTOS);
+    const google = await getConfig(env, 'google', DEFAULT_GOOGLE);
     return json({
       content: await getConfig(env, 'content', {}),
       photos: Object.fromEntries(SITE_PHOTO_SLOTS.map((k) => [k, photos[k].image])),
       slides: await listSlides(env),
       planche: await listCutouts(env, { boardOnly: true }),
-      reviews: await getConfig(env, 'google', DEFAULT_GOOGLE).then((g) => Boolean(g.enabled && g.placeId)),
+      reviews: Boolean(google.enabled && google.placeId),
+      reviewUrl: reviewLink(google),
       services: {
         clickCollect: { enabled: settings.clickCollectEnabled, message: settings.clickCollectMessage },
         reservations: { enabled: settings.reservationsEnabled, message: settings.reservationsMessage, maxGuests: MAX_GUESTS },
@@ -645,6 +693,21 @@ async function handleApi(request, env, url) {
   }
 
   if (method === 'GET' && path === '/api/catalog') return json({ products: await listProducts(env, false) });
+
+  // Compteur de visites maison : un « +1 » par visite ou par clic utile, ajouté au total du jour.
+  // Ni cookie, ni adresse IP, ni identifiant : rien ne permet de reconnaître un visiteur.
+  if (method === 'POST' && path === '/api/stats') {
+    if (request.headers.get('origin') !== url.origin) return new Response(null, { status: 204 });
+    let body = {};
+    try { body = JSON.parse((await request.text()).slice(0, 200)); } catch { /* envoi illisible : ignoré */ }
+    const metrics = STAT_EVENTS.has(body.e) ? [body.e] : [];
+    if (body.e === 'visit' && body.mobile === true) metrics.push('visit_mobile');
+    if (metrics.length) {
+      const day = parisNow().date;
+      await env.DB.batch(metrics.map((m) => env.DB.prepare('INSERT INTO visit_stats (day, metric, count) VALUES (?, ?, 1) ON CONFLICT (day, metric) DO UPDATE SET count = count + 1').bind(day, m)));
+    }
+    return new Response(null, { status: 204 });
+  }
 
   if (method === 'GET' && path === '/api/exhibits') return json({ exhibits: await listExhibits(env) });
 
@@ -1139,8 +1202,10 @@ async function handleApi(request, env, url) {
   // --- Avis Google ---
   if (method === 'GET' && path === '/api/admin/google') {
     const usage = await getConfig(env, 'google_usage', { date: '', count: 0 });
+    const config = await getConfig(env, 'google', DEFAULT_GOOGLE);
     return json({
-      config: await getConfig(env, 'google', DEFAULT_GOOGLE),
+      config,
+      reviewLink: reviewLink(config),
       keySet: Boolean(await googleKey(env)),
       keyFromEnv: Boolean(env.GOOGLE_PLACES_KEY),
       usage: { today: usage.date === parisNow().date ? usage.count : 0, limit: REVIEWS_PER_DAY },
@@ -1173,11 +1238,20 @@ async function handleApi(request, env, url) {
       if (candidates.length) cfg.placeId = candidates[0].id;
     }
     if (cfg.enabled && (!key || !cfg.placeId)) {
-      await setConfig(env, 'google', { enabled: false, placeId: cfg.placeId });
+      await setConfig(env, 'google', { enabled: false, placeId: cfg.placeId, reviewUrl: cfg.reviewUrl || '' });
       throw new HttpError(400, key ? 'Aucune fiche Google trouvée pour le nom et l’adresse du site : vérifiez-les dans « Textes du site ».' : 'Enregistrez d’abord la clé Google.');
     }
-    await setConfig(env, 'google', { enabled: cfg.enabled, placeId: cfg.placeId });
+    await setConfig(env, 'google', { enabled: cfg.enabled, placeId: cfg.placeId, reviewUrl: cfg.reviewUrl || '' });
     return json({ config: { enabled: cfg.enabled, placeId: cfg.placeId }, keySet: Boolean(key), candidates });
+  }
+
+  // Lien « laisser un avis » collé depuis la fiche Google (vide : lien fabriqué à partir de la fiche trouvée).
+  if (method === 'PATCH' && path === '/api/admin/google/review-link') {
+    const body = await readJson(request);
+    const cfg = await getConfig(env, 'google', DEFAULT_GOOGLE);
+    cfg.reviewUrl = googleReviewUrl(body.reviewUrl);
+    await setConfig(env, 'google', { enabled: Boolean(cfg.enabled), placeId: cfg.placeId || '', reviewUrl: cfg.reviewUrl });
+    return json({ reviewLink: reviewLink(cfg), custom: Boolean(cfg.reviewUrl) });
   }
 
   if (method === 'POST' && path === '/api/admin/google/find') {
@@ -1197,15 +1271,29 @@ async function handleApi(request, env, url) {
 
   if (method === 'GET' && path === '/api/admin/products') return json({ products: await listProducts(env, true) });
 
+  // Fréquentation : totaux par jour des 60 derniers jours (assez pour comparer deux périodes de 30 jours).
+  if (method === 'GET' && path === '/api/admin/stats') {
+    const today = parisNow().date;
+    const from = addDays(today, -59);
+    const { results } = await env.DB.prepare('SELECT day, metric, count FROM visit_stats WHERE day >= ? ORDER BY day').bind(from).all();
+    // Au-delà de 400 jours, les totaux ne servent plus : on les efface.
+    if (Math.random() < 0.1) await env.DB.prepare('DELETE FROM visit_stats WHERE day < ?').bind(addDays(today, -400)).run();
+    const byDay = new Map();
+    for (let d = from; d <= today; d = addDays(d, 1)) byDay.set(d, { date: d, ...Object.fromEntries([...STAT_EVENTS, 'visit_mobile'].map((k) => [k, 0])) });
+    for (const r of results) if (byDay.has(r.day) && r.metric in byDay.get(r.day)) byDay.get(r.day)[r.metric] = r.count;
+    return json({ today, days: [...byDay.values()] });
+  }
+
   if (method === 'POST' && path === '/api/admin/products') {
     const p = productInput(await readJson(request));
     let slug = slugify(p.name);
     for (let i = 2; await env.DB.prepare('SELECT 1 FROM products WHERE slug = ?').bind(slug).first(); i++) slug = `${slugify(p.name)}-${i}`;
     const max = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM products WHERE category = ?').bind(p.category).first();
     const id = crypto.randomUUID();
-    await env.DB.prepare('INSERT INTO products (id, slug, name, description, category, price_cents, available, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, slug, p.name, p.description, p.category, p.priceCents, p.available ? 1 : 0, max.m + 10).run();
-    return json({ product: { id, slug, ...p, sortOrder: max.m + 10 } }, 201);
+    const allergens = p.allergens ?? null;
+    await env.DB.prepare('INSERT INTO products (id, slug, name, description, category, price_cents, available, sort_order, allergens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, slug, p.name, p.description, p.category, p.priceCents, p.available ? 1 : 0, max.m + 10, allergens && JSON.stringify(allergens)).run();
+    return json({ product: { id, slug, ...p, allergens, sortOrder: max.m + 10 } }, 201);
   }
 
   if (method === 'PATCH' && (m = path.match(/^\/api\/admin\/products\/([\w-]{1,64})\/soldout$/))) {
@@ -1223,8 +1311,9 @@ async function handleApi(request, env, url) {
     const id = m[1];
     if (method === 'PATCH') {
       const p = productInput(await readJson(request));
-      const r = await env.DB.prepare('UPDATE products SET name = ?, description = ?, category = ?, price_cents = ?, available = ? WHERE id = ?')
-        .bind(p.name, p.description, p.category, p.priceCents, p.available ? 1 : 0, id).run();
+      const keep = p.allergens === undefined;
+      const r = await env.DB.prepare(`UPDATE products SET name = ?, description = ?, category = ?, price_cents = ?, available = ?${keep ? '' : ', allergens = ?'} WHERE id = ?`)
+        .bind(p.name, p.description, p.category, p.priceCents, p.available ? 1 : 0, ...(keep ? [] : [p.allergens && JSON.stringify(p.allergens)]), id).run();
       if (!r.meta.changes) throw new HttpError(404, 'Produit introuvable.');
       return json({ product: { id, ...p } });
     }
@@ -1285,15 +1374,28 @@ async function handleApi(request, env, url) {
     const count = await env.DB.prepare('SELECT COUNT(*) AS n, COUNT(board_position) AS onBoard, COALESCE(MAX(board_position), 0) AS last FROM burger_cutouts').first();
     if (count.n >= MAX_CUTOUTS) throw new HttpError(400, `La galerie contient déjà ${MAX_CUTOUTS} burgers : supprimez-en d’anciens.`);
     const onBoard = body.onBoard === 'true' || body.onBoard === '1';
-    if (onBoard && count.onBoard >= MAX_BOARD) throw new HttpError(400, `La planche porte déjà ${MAX_BOARD} burgers : retirez-en un d’abord.`);
+    const weekly = isWeeklyLabel(fields.label);
+    if (onBoard) await syncWeeklyExpo(env); // retient le burger de la semaine actuel avant le changement
+    let makeRoom = null;
+    if (onBoard && count.onBoard >= MAX_BOARD) {
+      // Planche pleine : un nouveau burger de la semaine fait descendre en galerie le plus ancien de la planche.
+      makeRoom = weekly ? (await env.DB.prepare('SELECT id, label FROM burger_cutouts WHERE board_position IS NOT NULL ORDER BY board_position DESC').all()).results.find((c) => isWeeklyLabel(c.label)) : null;
+      if (!makeRoom) throw new HttpError(400, `La planche porte déjà ${MAX_BOARD} burgers : retirez-en un d’abord.`);
+    }
     const stored = await storeCutoutImage(env, form.get('image'));
-    const position = onBoard ? count.last + 1 : null;
+    // Le nouveau burger de la semaine prend la place n°1 ; les autres se posent au bout.
+    const position = onBoard ? (weekly ? 0 : count.last + 1) : null;
+    if (makeRoom) await env.DB.prepare('UPDATE burger_cutouts SET board_position = NULL WHERE id = ?').bind(makeRoom.id).run();
     await env.DB.prepare(`INSERT INTO burger_cutouts (id, name, label, description, tags, price_cents, product_id, image, object_key, width, height, board_position)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(stored.id, fields.name, fields.label, fields.description, fields.tags, fields.price_cents, fields.product_id, stored.image, stored.key, width, height, position).run();
-    if (onBoard) await renumberBoard(env);
+    let exhibited = null;
+    if (onBoard) {
+      await renumberBoard(env);
+      exhibited = await syncWeeklyExpo(env);
+    }
     const row = await env.DB.prepare('SELECT * FROM burger_cutouts WHERE id = ?').bind(stored.id).first();
-    return json({ burger: cutoutView(row) }, 201);
+    return json({ burger: cutoutView(row), exhibited }, 201);
   }
 
   // Ordre de la planche : liste complète des burgers posés (6 au plus), dans l'ordre d'affichage.
@@ -1307,25 +1409,32 @@ async function handleApi(request, env, url) {
       const { results } = await env.DB.prepare(`SELECT id FROM burger_cutouts WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
       if (results.length !== ids.length) throw new HttpError(404, 'Burger introuvable dans la galerie.');
     }
+    await syncWeeklyExpo(env); // retient le burger de la semaine actuel avant le changement
     await env.DB.batch([
       env.DB.prepare('UPDATE burger_cutouts SET board_position = NULL WHERE board_position IS NOT NULL'),
       ...ids.map((id, i) => env.DB.prepare('UPDATE burger_cutouts SET board_position = ? WHERE id = ?').bind(i + 1, id)),
     ]);
-    return json({ planche: await listCutouts(env, { boardOnly: true }) });
+    const exhibited = await syncWeeklyExpo(env);
+    return json({ planche: await listCutouts(env, { boardOnly: true }), exhibited });
   }
 
   if ((m = path.match(/^\/api\/admin\/burgers\/([\w-]{1,64})$/))) {
     const row = await env.DB.prepare('SELECT * FROM burger_cutouts WHERE id = ?').bind(m[1]).first();
     if (!row) throw new HttpError(404, 'Burger introuvable dans la galerie.');
+    if (row.board_position && (method === 'PATCH' || method === 'DELETE')) await syncWeeklyExpo(env);
     if (method === 'PATCH') {
       const fields = await cutoutInput(env, await readJson(request), true);
       const keys = Object.keys(fields);
       if (keys.length) await env.DB.prepare(`UPDATE burger_cutouts SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => fields[k]), row.id).run();
-      return json({ burger: cutoutView(await env.DB.prepare('SELECT * FROM burger_cutouts WHERE id = ?').bind(row.id).first()) });
+      const exhibited = row.board_position && 'label' in fields ? await syncWeeklyExpo(env) : null;
+      return json({ exhibited, burger: cutoutView(await env.DB.prepare('SELECT * FROM burger_cutouts WHERE id = ?').bind(row.id).first()) });
     }
     if (method === 'DELETE') {
       await env.DB.prepare('DELETE FROM burger_cutouts WHERE id = ?').bind(row.id).run();
-      if (row.board_position) await renumberBoard(env);
+      if (row.board_position) {
+        await renumberBoard(env);
+        await syncWeeklyExpo(env);
+      }
       await releaseImage(env, row.object_key);
       return json({ ok: true });
     }
@@ -1536,6 +1645,23 @@ const DEFAULT_CHIFT = { enabled: false, accountId: '', clientId: '', consumerId:
 let chiftTokenCache = null;
 
 // ---------- Avis Google ----------
+
+// Lien pour laisser un avis : celui collé depuis la fiche Google, sinon fabriqué à partir de la fiche trouvée.
+function reviewLink(cfg) {
+  if (cfg.reviewUrl) return cfg.reviewUrl;
+  return cfg.placeId ? `https://search.google.com/local/writereview?placeid=${encodeURIComponent(cfg.placeId)}` : '';
+}
+
+function googleReviewUrl(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  let u;
+  try { u = new URL(raw); } catch { throw new HttpError(400, 'Collez le lien complet, qui commence par https://'); }
+  const host = u.hostname.toLowerCase();
+  const google = host === 'g.page' || host === 'maps.app.goo.gl' || host === 'goo.gl' || /(^|\.)google\.(com|fr)$/.test(host);
+  if (u.protocol !== 'https:' || !google || raw.length > 500) throw new HttpError(400, 'Ce lien ne vient pas de Google : copiez celui de « Demander des avis » sur votre fiche Google.');
+  return u.toString();
+}
 
 async function googleKey(env) {
   if (env.GOOGLE_PLACES_KEY) return env.GOOGLE_PLACES_KEY;
@@ -1845,6 +1971,159 @@ async function handleMedia(env, url) {
   });
 }
 
+// ---------- Pages du site et référencement ----------
+// Les pages passent par ici (version Cloudflare) : adresse canonique, pages privées hors de Google,
+// adresses inconnues renvoyées vers l'accueil, et fiche « Restaurant » (schema.org) tirée des réglages :
+// horaires, fermetures à venir, carte et prix restent ainsi toujours ceux du site.
+
+const SITE_PAGES = {
+  '/': { index: true },
+  '/exposition': {
+    index: true,
+    title: (name) => `L’exposition · ${name}`,
+    description: 'Les burgers de la semaine passés du P’tit Resto 29 en galerie : une nouvelle recette maison chaque semaine, à Fouesnant.',
+  },
+  '/connexion': {}, '/compte': {}, '/admin': {},
+};
+const SITEMAP_PATHS = ['/', '/exposition', '/mentions-legales'];
+const RESTO_GEO = { latitude: 47.891806, longitude: -4.01289 }; // 5 rue de Kernévéleck (OpenStreetMap)
+const WEEKDAY_IRI = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d) => `https://schema.org/${d}`);
+let restaurantCache = null; // fiche gardée 60 s par instance du serveur
+
+const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const attr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function e164(phone) {
+  const digits = String(phone || '').replace(/[^\d+]/g, '');
+  return /^0\d{9}$/.test(digits) ? `+33${digits.slice(1)}` : digits;
+}
+
+async function restaurantData(env, origin) {
+  if (restaurantCache?.origin === origin && Date.now() - restaurantCache.at < 60000) return restaurantCache;
+  const today = parisNow().date;
+  const [c, s, google, closures, products, board] = await Promise.all([
+    getConfig(env, 'content', {}),
+    getConfig(env, 'settings', DEFAULT_SETTINGS),
+    getConfig(env, 'google', DEFAULT_GOOGLE),
+    env.DB.prepare("SELECT DISTINCT date FROM slot_blocks WHERE time IS NULL AND kind = 'all' AND date >= ? AND date <= ? ORDER BY date")
+      .bind(today, addDays(today, 60)).all().then((r) => r.results),
+    env.DB.prepare('SELECT slug, name, description, category, price_cents FROM products WHERE available = 1 ORDER BY category, sort_order, name').all().then((r) => r.results),
+    listCutouts(env, { boardOnly: true }),
+  ]);
+  const weekly = board.find((b) => /semaine/i.test(b.label || ''));
+  const m = String(c.address || '').match(/^(.*?),?\s*(\d{5})\s+(.+)$/);
+  const open = [...(s.openWeekdays || [])].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+  const hours = open.length
+    ? [[s.lunchStartMinutes, s.lunchEndMinutes], [s.dinnerStartMinutes, s.dinnerEndMinutes]].filter(([a, b]) => b > a)
+      .map(([a, b]) => ({ '@type': 'OpeningHoursSpecification', dayOfWeek: open.map((d) => WEEKDAY_IRI[d]), opens: hhmm(a), closes: hhmm(b) }))
+    : [];
+  // Jour de fermeture exceptionnelle : ouverture et fermeture à 00:00 (convention de Google).
+  const special = closures.filter((r) => open.includes(weekdayOf(r.date)))
+    .map((r) => ({ '@type': 'OpeningHoursSpecification', validFrom: r.date, validThrough: r.date, opens: '00:00', closes: '00:00' }));
+  const item = (p) => {
+    const isWeekly = p.slug === 'burger-semaine' && weekly;
+    const description = isWeekly ? weekly.description || p.description : p.description;
+    return {
+      '@type': 'MenuItem',
+      name: isWeekly ? `${p.name} : ${weekly.name}` : p.name,
+      ...(description ? { description } : {}),
+      offers: { '@type': 'Offer', price: (p.priceCents / 100).toFixed(2), priceCurrency: 'EUR' },
+    };
+  };
+  const groups = groupProducts(products.map((p) => ({ slug: p.slug, name: p.name, description: p.description, category: p.category, priceCents: p.price_cents })));
+  const sameAs = [c.instagramUrl, c.facebookUrl].filter(Boolean);
+  const data = {
+    '@context': 'https://schema.org',
+    '@type': 'Restaurant',
+    '@id': `${origin}/#restaurant`,
+    name: c.restaurantName,
+    url: `${origin}/`,
+    description: `Burgers et frites maison à ${c.town || 'Fouesnant'} depuis 2015, avec des produits frais et des fournisseurs locaux. Sur place ou à emporter.`,
+    image: [`${origin}/photos/og-image.jpg`, `${origin}/photos/terrasse.webp`],
+    logo: `${origin}/icons/icon-512.png`,
+    telephone: e164(c.phone),
+    address: {
+      '@type': 'PostalAddress',
+      streetAddress: m ? m[1].trim() : c.address,
+      ...(m ? { postalCode: m[2] } : {}),
+      addressLocality: m ? m[3].trim() : c.town,
+      addressRegion: 'Bretagne',
+      addressCountry: 'FR',
+    },
+    geo: { '@type': 'GeoCoordinates', ...RESTO_GEO },
+    hasMap: google.placeId
+      ? `https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(google.placeId)}`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${c.restaurantName} ${c.address}`)}`,
+    servesCuisine: ['Burgers', 'Fait maison'],
+    priceRange: '€',
+    currenciesAccepted: 'EUR',
+    acceptsReservations: true,
+    foundingDate: '2015',
+    openingHoursSpecification: hours,
+    ...(special.length ? { specialOpeningHoursSpecification: special } : {}),
+    hasMenu: {
+      '@type': 'Menu',
+      name: 'La carte',
+      url: `${origin}/#carte`,
+      inLanguage: 'fr',
+      hasMenuSection: groups.map((g) => ({ '@type': 'MenuSection', name: g.title, hasMenuItem: g.products.map(item) })),
+    },
+    ...(sameAs.length ? { sameAs } : {}),
+  };
+  restaurantCache = { origin, at: Date.now(), name: c.restaurantName, json: JSON.stringify(data).replace(/</g, '\\u003c') };
+  return restaurantCache;
+}
+
+const textFile = (body, type, head) => new Response(head ? null : body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=3600' } });
+
+async function servePage(request, env, url) {
+  const head = request.method === 'HEAD';
+  if (request.method !== 'GET' && !head) return env.ASSETS.fetch(request);
+  const path = url.pathname;
+  if (path === '/robots.txt') return textFile(`User-agent: *\nAllow: /\n\nSitemap: ${url.origin}/sitemap.xml\n`, 'text/plain; charset=utf-8', head);
+  if (path === '/sitemap.xml') {
+    return textFile(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${SITEMAP_PATHS.map((p) => `  <url><loc>${url.origin}${p}</loc></url>`).join('\n')}\n</urlset>\n`, 'application/xml; charset=utf-8', head);
+  }
+  if (path === '/index.html') return Response.redirect(`${url.origin}/${url.search}`, 301);
+  // Fichiers (images, scripts…) et page légale : servis tels quels.
+  if (/\.[a-z0-9]{2,12}$/i.test(path) || path === '/mentions-legales' || path === '/affiche-avis') return env.ASSETS.fetch(request);
+  const clean = path.replace(/\/+$/, '') || '/';
+  const page = SITE_PAGES[clean] || (clean.startsWith('/admin/') ? SITE_PAGES['/admin'] : null);
+  // Adresse inconnue (par exemple une page de l'ancien site) : vers l'accueil, pour Google comme pour les visiteurs.
+  if (!page) return Response.redirect(`${url.origin}/`, 301);
+  if (clean !== path) return Response.redirect(`${url.origin}${clean}${url.search}`, 301);
+
+  const shell = await env.ASSETS.fetch(new Request(`${url.origin}/`, { headers: { accept: 'text/html' } }));
+  if (!shell.ok) return shell;
+  let html = await shell.text();
+  html = html.replace(/(property="og:(?:image|url)" content=")\//g, `$1${url.origin}/`)
+    .replace(/(property="og:url" content=")[^"]*"/, `$1${attr(url.origin + clean)}"`);
+  if (page.index) {
+    const data = await restaurantData(env, url.origin).catch((e) => { console.error('Fiche du restaurant', e.message); return null; });
+    html = html.replace('</head>', `<link rel="canonical" href="${attr(url.origin + clean)}">\n</head>`);
+    if (data) html = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, `<script type="application/ld+json">${data.json}</script>`);
+    else html = html.replace('"image":"/', `"image":"${url.origin}/`);
+    if (page.title && data?.name) {
+      const t = attr(page.title(data.name));
+      html = html.replace(/<title>[^<]*<\/title>/, `<title>${t}</title>`).replace(/(property="og:title" content=")[^"]*"/, `$1${t}"`);
+    }
+    if (page.description) {
+      const d = attr(page.description);
+      html = html.replace(/(name="description" content=")[^"]*"/, `$1${d}"`).replace(/(property="og:description" content=")[^"]*"/, `$1${d}"`);
+    }
+  } else {
+    html = html.replace('</head>', '<meta name="robots" content="noindex">\n</head>');
+  }
+  const bytes = new TextEncoder().encode(html);
+  const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const headers = new Headers(shell.headers);
+  headers.delete('content-length');
+  headers.set('etag', `"${digest}"`);
+  headers.set('cache-control', 'public, max-age=0, must-revalidate');
+  if (!page.index) headers.set('x-robots-tag', 'noindex');
+  if (request.headers.get('if-none-match') === `"${digest}"`) return new Response(null, { status: 304, headers });
+  return new Response(head ? null : bytes, { headers });
+}
+
 export default {
   async scheduled(event, env, ctx) {
     const cfg = await getConfig(env, 'chift', DEFAULT_CHIFT);
@@ -1862,7 +2141,7 @@ export default {
     try {
       if (url.pathname.startsWith('/api/')) return await handleApi(request, env, url);
       if (url.pathname.startsWith('/media/')) return await handleMedia(env, url);
-      return env.ASSETS.fetch(request);
+      return await servePage(request, env, url);
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
       console.error(error);

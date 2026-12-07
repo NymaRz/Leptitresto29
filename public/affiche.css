@@ -1,0 +1,53 @@
+/* Affiche « Donnez votre avis » : une page A4, ou 4 cartes A6 à découper.
+   Toutes les tailles sont relatives à la largeur de l'affiche (cqw) : la carte est l'affiche en réduit. */
+
+.affiche-page { min-height: 100vh; margin: 0; background: var(--cream, #f5ede1); color: var(--ink); }
+.affiche-bar { position: sticky; top: 0; z-index: 2; padding: 12px 16px; border-bottom: 2px solid var(--ink); background: var(--surface); }
+.affiche-bar__in { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; max-width: 900px; margin: 0 auto; }
+.affiche-bar__choice { display: flex; flex-wrap: wrap; gap: 8px; margin-right: auto; }
+.affiche-bar__tip { max-width: 900px; margin: 8px auto 0; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
+.affiche-bar__tip a { color: var(--ink); }
+
+.affiche-sheet { width: min(100% - 32px, 794px); aspect-ratio: 210 / 297; margin: 24px auto 48px; background: #fff; box-shadow: 0 2px 6px rgba(22, 20, 18, .08), 0 24px 60px rgba(22, 20, 18, .16); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.affiche-sheet:empty { display: none; }
+
+.affiche-box { container-type: inline-size; width: 100%; height: 100%; }
+.affiche { position: relative; width: 100%; height: 100%; overflow: hidden; background: #fff; }
+.affiche > * { position: relative; }
+.affiche::before { content: ''; position: absolute; inset: 2.4cqw; border: .65cqw solid var(--ink); border-radius: 2.9cqw; }
+.affiche { display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 11cqw 12cqw 9cqw; text-align: center; }
+
+.affiche__head { display: flex; align-items: center; gap: 2.5cqw; }
+.affiche__head img { width: 10.8cqw; height: 10.8cqw; border-radius: 50%; }
+.affiche__name { display: grid; justify-items: start; font: 400 4.3cqw/1 var(--poster); letter-spacing: .02em; text-transform: uppercase; }
+.affiche__name small { margin-top: .7cqw; font: 700 1.75cqw/1 var(--body); letter-spacing: .3em; color: var(--gold-ink); }
+
+.affiche__title { margin: 0; font: 400 8.9cqw/1.02 var(--poster); letter-spacing: .01em; text-transform: uppercase; }
+.affiche__title em { display: block; margin-top: .06em; font-style: normal; color: var(--gold-ink); }
+.affiche__lead { max-width: 30ch; margin: 0; font-size: 3cqw; font-weight: 600; line-height: 1.3; }
+
+.affiche__qr { width: 36cqw; padding: 1.6cqw; border-radius: 2.6cqw; background: var(--gold); box-shadow: 1.6cqw 1.6cqw 0 var(--ink); }
+.affiche__qr svg { display: block; width: 100%; height: auto; border-radius: 1.15cqw; }
+
+.affiche__stars { display: flex; gap: 1cqw; margin: 0; color: var(--gold-2, #e0a82e); }
+.affiche__stars svg { width: 4.6cqw; height: 4.6cqw; }
+
+.affiche__steps { display: flex; justify-content: center; gap: 1.9cqw; margin: 0; padding: 0; list-style: none; counter-reset: step; font-size: 2.3cqw; font-weight: 700; }
+.affiche__steps li { display: flex; align-items: center; gap: .9cqw; counter-increment: step; white-space: nowrap; }
+.affiche__steps li::before { content: counter(step); display: grid; place-items: center; width: 3.6cqw; height: 3.6cqw; border-radius: 50%; background: var(--ink); color: #fff; font-size: 2cqw; }
+.affiche__thanks { margin: 0; font: 400 4.6cqw/1 var(--poster); letter-spacing: .04em; text-transform: uppercase; }
+
+/* 4 cartes de table (A6) sur une feuille A4, avec traits de coupe. */
+.affiche-cards { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; width: 100%; height: 100%; }
+.affiche-box--card .affiche { border: 1px dashed #c9c1b4; }
+
+@media (max-width: 560px) {
+  .affiche-bar__in .btn--ink { width: 100%; }
+}
+
+@media print {
+  @page { size: A4 portrait; margin: 0; }
+  html, body { width: 210mm; height: 297mm; background: #fff; }
+  [data-screen-only] { display: none !important; }
+  .affiche-sheet { width: 210mm; height: 297mm; margin: 0; box-shadow: none; break-inside: avoid; }
+}

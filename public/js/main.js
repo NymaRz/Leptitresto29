@@ -10,6 +10,7 @@ import * as admin from './pages/admin.js';
 import * as expo from './pages/expo.js';
 import { enablePhotoEditing } from './photo-edit.js';
 import { syncTracker } from './tracker.js';
+import { countVisit } from './stats.js';
 
 const app = document.getElementById('app');
 let current = null;
@@ -21,6 +22,11 @@ function accountLink() {
   if (!u) return ['/connexion', 'Se connecter'];
   return u.role === 'admin' ? ['/admin', 'Administration'] : ['/compte', 'Mon compte'];
 }
+
+// Site d'information : sans commande ni réservation en ligne, rien n'invite à créer un compte
+// (l'administration reste sur /connexion). Tout revient si un service est rallumé.
+const infoOnly = () => !state.services.clickCollect.enabled && !state.services.reservations.enabled;
+const showAccount = () => !infoOnly() || Boolean(state.user);
 
 // Nombre d'articles du panier mémorisé (utile hors de l'accueil).
 function storedBasketCount() {
@@ -41,7 +47,7 @@ function header() {
   return `<a class="skip" href="#contenu">Aller au contenu</a>
   <div class="infobar${callTab() ? ' infobar--calltab' : ''}"><div class="wrap infobar__in">
     ${home.liveChip('live--bar')}
-    <a class="infobar__addr" href="${esc(maps)}" target="_blank" rel="noopener" title="Itinéraire" aria-label="Itinéraire : ${esc(c.address)}">${icon('pin', 14)}<span class="infobar__long">${esc(c.address)}</span><span class="infobar__short">Itinéraire</span></a>
+    <a class="infobar__addr" href="${esc(maps)}" target="_blank" rel="noopener" data-stat="directions" title="Itinéraire" aria-label="Itinéraire : ${esc(c.address)}">${icon('pin', 14)}<span class="infobar__long">${esc(c.address)}</span><span class="infobar__short">Itinéraire</span></a>
     <a class="infobar__tel" href="tel:${esc(tel)}">${icon('phone', 14)}${esc(c.phone)}</a>
   </div></div>
   <header class="topbar"><div class="wrap topbar__in">
@@ -53,11 +59,11 @@ function header() {
       <a href="/#resto">Le resto</a>
     </nav>
     <div class="topbar__actions">
-      <a class="icon-link" href="${href}" aria-label="${label}" title="${label}">${icon('user', 20)}</a>
+      ${showAccount() ? `<a class="icon-link" href="${href}" aria-label="${label}" title="${label}">${icon('user', 20)}</a>` : ''}
       ${s.clickCollect.enabled ? `<a class="btn btn--ink btn--sm topbar__cta" href="/#commander" data-basket-button>${icon('bag', 18)}<span>Commander</span><b class="count" data-basket-count ${count ? '' : 'hidden'}>${count}</b></a>` : ''}
     </div>
   </div>
-  <div class="netbar" role="status">${icon('wifi', 16)}<span>Hors connexion : la carte reste consultable, les commandes reprendront avec le réseau.</span></div>
+  <div class="netbar" role="status">${icon('wifi', 16)}<span>${infoOnly() ? 'Hors connexion : la carte et les horaires restent consultables.' : 'Hors connexion : la carte reste consultable, les commandes reprendront avec le réseau.'}</span></div>
   <div id="tracker-slot"></div>
   </header>`;
 }
@@ -76,7 +82,7 @@ function tabbar(path) {
     ${callTab() ? `<a class="tabbar__call" href="tel:${esc(tel)}" aria-label="Appeler le ${esc(state.content.phone)}">${icon('phone')}<span>Appeler</span></a>` : ''}
     ${s.reservations.enabled ? `<a href="/#reserver">${icon('calendar')}<span>Réserver</span></a>` : ''}
     <a href="/exposition" ${path === '/exposition' ? 'aria-current="page"' : ''}>${icon('image')}<span>Expo</span></a>
-    <a href="${href}" ${path === href ? 'aria-current="page"' : ''}>${icon('user')}<span>Compte</span></a>
+    ${showAccount() ? `<a href="${href}" ${path === href ? 'aria-current="page"' : ''}>${icon('user')}<span>Compte</span></a>` : `<a href="/#resto">${icon('clock')}<span>Horaires</span></a>`}
   </nav>`;
 }
 
@@ -93,7 +99,8 @@ function footer() {
       <div class="wrap footer__call">
         <p class="footer__claim">Une faim de burger&nbsp;? <em>On s’en occupe.</em></p>
         <div class="footer__ctas">${s.clickCollect.enabled ? `<a class="btn btn--ink btn--lg" href="/#commander">${icon('bag')}Commander</a>`
-          : s.reservations.enabled ? `<a class="btn btn--ink btn--lg" href="/#reserver">${icon('calendar')}Réserver une table</a>` : ''}${social ? `<span class="footer__socials">${social}</span>` : ''}</div>
+          : s.reservations.enabled ? `<a class="btn btn--ink btn--lg" href="/#reserver">${icon('calendar')}Réserver une table</a>`
+          : `<a class="btn btn--ink btn--lg" href="/#carte">${icon('book')}Voir la carte</a>`}${social ? `<span class="footer__socials">${social}</span>` : ''}</div>
       </div>
       <p class="footer__sign" aria-hidden="true">${esc(c.restaurantName)}</p>
     </div>
@@ -310,6 +317,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   try {
     await loadPublic();
     await render();
+    countVisit();
   } catch {
     app.innerHTML = `<main class="wrap empty-state"><img src="/brand/logo-rond.webp" alt="" width="72" height="72"><h1>Le site démarre.</h1><p>Vérifiez votre connexion puis rechargez la page.</p><button type="button" class="btn btn--ink" id="retry">Réessayer</button></main>`;
     $('#retry')?.addEventListener('click', () => location.reload());

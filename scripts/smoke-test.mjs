@@ -59,10 +59,38 @@ r = await guest('/api/slots?kind=pickup&date=' + DATE);
 check('créneaux sans compte → 401', r.status === 401);
 
 // Pages
-for (const path of ['/', '/admin', '/compte', '/connexion', '/mentions-legales', '/app.js', '/carousel/burger-double-bacon.webp']) {
+for (const path of ['/', '/exposition', '/admin', '/compte', '/connexion', '/mentions-legales', '/affiche-avis', '/app.js', '/carousel/burger-double-bacon.webp']) {
   r = await guest(path);
   check(`page ${path}`, r.status === 200, String(r.status));
 }
+
+// Référencement : robots, plan du site, fiche Restaurant, adresses canoniques
+const html = (res) => new TextDecoder().decode(res.data);
+r = await guest('/robots.txt');
+check('robots.txt', r.status === 200 && html(r).includes(`Sitemap: ${BASE}/sitemap.xml`));
+r = await guest('/sitemap.xml');
+check('plan du site', r.status === 200 && (r.headers.get('content-type') || '').includes('xml') && html(r).includes(`<loc>${BASE}/exposition</loc>`) && !html(r).includes('/admin'));
+r = await guest('/');
+{
+  const page = html(r);
+  const ld = page.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  let data = null;
+  try { data = JSON.parse(ld[1]); } catch { /* vérifié ci-dessous */ }
+  check('fiche Restaurant (JSON-LD)', data?.['@type'] === 'Restaurant' && data.openingHoursSpecification?.length > 0 && data.hasMenu?.hasMenuSection?.length > 0 && !('aggregateRating' in data));
+  check('adresse canonique', page.includes(`<link rel="canonical" href="${BASE}/">`) && !page.includes('noindex'));
+}
+r = await guest('/admin');
+check('pages privées hors de Google', r.headers.get('x-robots-tag') === 'noindex' && html(r).includes('<meta name="robots" content="noindex">'));
+r = await guest('/exposition');
+check('titre de la page Exposition', /<title>L’exposition · /.test(html(r)));
+for (const [from, to] of [['/index.html', '/'], ['/exposition/', '/exposition'], ['/ancienne-page-du-site', '/']]) {
+  r = await guest(from);
+  check(`${from} → 301 vers ${to}`, r.status === 301 && r.headers.get('location') === BASE + to, `${r.status} ${r.headers.get('location')}`);
+}
+
+// Compteur de visites : sans cookie, origine vérifiée, réservé à l'admin en lecture
+r = await guest('/api/admin/stats');
+check('fréquentation sans compte → 401', r.status === 401);
 r = await guest('/admin');
 check('en-têtes de sécurité', (r.headers.get('content-security-policy') || '').includes("frame-ancestors 'none'"));
 
@@ -226,6 +254,23 @@ r = await guest('/api/catalog');
 check('produit masqué', !r.data.products.some((p) => p.id === productId));
 r = await admin('/api/admin/products');
 check('produit masqué visible en admin', r.data.products.some((p) => p.id === productId && !p.available && p.priceCents === 1300));
+r = await admin('/api/admin/products/' + productId, { method: 'PATCH', body: { name: 'Burger Recette', category: 'BURGER', description: 'Masqué.', priceCents: 1300, available: true, allergens: ['lait', 'gluten', 'moutarde'] } });
+check('allergènes enregistrés', r.status === 200);
+r = await guest('/api/catalog');
+check('allergènes publiés dans l’ordre officiel', r.data.products.find((p) => p.id === productId)?.allergens?.join() === 'gluten,lait,moutarde');
+r = await admin('/api/admin/products/' + productId, { method: 'PATCH', body: { name: 'Burger Recette', category: 'BURGER', description: 'Sans allergène précisé.', priceCents: 1300, available: true } });
+r = await guest('/api/catalog');
+check('allergènes inchangés si non envoyés', r.data.products.find((p) => p.id === productId)?.allergens?.length === 3);
+r = await admin('/api/admin/products/' + productId, { method: 'PATCH', body: { name: 'Burger Recette', category: 'BURGER', description: 'Aucun.', priceCents: 1300, available: true, allergens: [] } });
+r = await guest('/api/catalog');
+check('aucun allergène (liste vérifiée vide)', Array.isArray(r.data.products.find((p) => p.id === productId)?.allergens) && r.data.products.find((p) => p.id === productId).allergens.length === 0);
+for (const bad of [['arsenic'], 'gluten', ['lait', 42]]) {
+  r = await admin('/api/admin/products/' + productId, { method: 'PATCH', body: { name: 'Burger Recette', category: 'BURGER', description: 'Aucun.', priceCents: 1300, available: true, allergens: bad } });
+  check(`allergènes invalides (${JSON.stringify(bad)}) → 400`, r.status === 400);
+}
+r = await admin('/api/admin/products/' + productId, { method: 'PATCH', body: { name: 'Burger Recette', category: 'BURGER', description: 'Aucun.', priceCents: 1300, available: true, allergens: null } });
+r = await guest('/api/catalog');
+check('allergènes remis à « non renseignés »', r.data.products.find((p) => p.id === productId)?.allergens === null);
 r = await admin('/api/admin/products/' + productId, { method: 'DELETE' });
 check('suppression produit', r.status === 200);
 
@@ -264,6 +309,7 @@ check('faux fichier image → 400', r.status === 400);
 r = await guest('/api/admin/burgers');
 check('galerie réservée à l\'admin', r.status === 401 || r.status === 403);
 const plancheBefore = (await guest('/api/content')).data.planche;
+const exhibitsBefore = new Set((await guest('/api/exhibits')).data.exhibits.map((x) => x.id));
 check('planche publique', Array.isArray(plancheBefore));
 form = new FormData();
 form.set('image', new Blob([PNG], { type: 'image/png' }), 'photo.png');
@@ -283,13 +329,13 @@ const cutoutForm = (name, extra = {}) => {
 };
 const madeBurgers = [];
 for (let i = 1; i <= 7; i++) {
-  r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm(`Recette ${i}`, { onBoard: 'true', tags: JSON.stringify(['Cheddar', 'Pickles']), priceCents: '1150', description: 'Burger de recette' }) });
+  r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm(`Recette ${i}`, { onBoard: 'true', label: 'Recette', tags: JSON.stringify(['Cheddar', 'Pickles']), priceCents: '1150', description: 'Burger de recette' }) });
   if (r.status === 201) madeBurgers.push(r.data.burger);
   else if (i + plancheBefore.length <= 6) check(`burger ${i} posé`, false, `HTTP ${r.status} ${r.data?.error || ''}`);
 }
 const posed = madeBurgers.filter((b) => b.position);
 check('6 burgers au plus sur la planche', posed.length + plancheBefore.length === 6 || (plancheBefore.length >= 6 && posed.length === 0), `${posed.length} + ${plancheBefore.length}`);
-r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm('Recette galerie', { tags: 'Bacon, Oignons' }) });
+r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm('Recette galerie', { label: 'Recette', tags: 'Bacon, Oignons' }) });
 check('burger gardé en galerie', r.status === 201 && r.data.burger.position === null && r.data.burger.tags.join('|') === 'Bacon|Oignons' && r.data.burger.image.startsWith('/media/'));
 const galleryOnly = r.data.burger;
 r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm('Lien', { description: 'https://exemple.com' }) });
@@ -326,6 +372,44 @@ for (const b of madeBurgers) await admin(`/api/admin/burgers/${b.id}`, { method:
 await admin('/api/admin/planche', { method: 'PUT', body: { ids: plancheBefore.map((b) => b.id) } });
 r = await guest('/api/content');
 check('planche d\'origine rétablie', r.data.planche.map((b) => b.id).join() === plancheBefore.map((b) => b.id).join());
+
+// Burger de la semaine : le nouveau se pose en n°1, l'ancien rejoint l'Exposition (une seule fois)
+{
+  const weekly = [];
+  r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm('Recette de la semaine', { onBoard: 'true' }) });
+  if (r.status === 201) weekly.push(r.data.burger);
+  check('nouveau burger de la semaine en n°1', r.status === 201 && r.data.burger.label === 'Burger de la semaine' && (await guest('/api/content')).data.planche[0]?.id === r.data.burger?.id);
+  const first = r.data.exhibited;
+  if (first) {
+    const expo = (await guest('/api/exhibits')).data.exhibits.find((x) => !exhibitsBefore.has(x.id));
+    check('ancien burger de la semaine exposé', expo?.title === first && expo.cutout === true && expo.image === plancheBefore[0]?.image, JSON.stringify(expo));
+  } else check('pas d’exposition si l’ancien vient d’être posé', first === null);
+  r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm('Recette de la semaine 2', { onBoard: 'true' }) });
+  if (r.status === 201) weekly.push(r.data.burger);
+  check('échange le jour même : pas d’exposition', r.status === 201 && r.data.exhibited === null);
+  // Planche pleine : le plus ancien burger de la semaine retourne en galerie au lieu d'un refus.
+  while (r.status === 201 && (await guest('/api/content')).data.planche.length < 6) {
+    r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm('Recette de remplissage', { onBoard: 'true', label: 'Recette' }) });
+    if (r.status === 201) weekly.push(r.data.burger);
+  }
+  const full = (await guest('/api/content')).data.planche;
+  const lastWeekly = [...full].reverse().find((b) => /semaine/i.test(b.label || ''));
+  r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm('Recette de la semaine 3', { onBoard: 'true' }) });
+  if (r.status === 201) weekly.push(r.data.burger);
+  const after = (await guest('/api/content')).data.planche;
+  check('planche pleine : le plus ancien burger de la semaine cède sa place', r.status === 201 && after.length === 6 && after[0].id === r.data.burger.id && !after.some((b) => b.id === lastWeekly?.id), `${r.status} ${after.length}`);
+  r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm('Recette en trop', { onBoard: 'true', label: 'Recette' }) });
+  check('planche pleine, burger ordinaire → 400', r.status === 400);
+  for (const b of weekly) await admin(`/api/admin/burgers/${b.id}`, { method: 'DELETE' });
+  await admin('/api/admin/planche', { method: 'PUT', body: { ids: plancheBefore.map((b) => b.id) } });
+  for (const x of (await guest('/api/exhibits')).data.exhibits) if (!exhibitsBefore.has(x.id)) await admin(`/api/admin/exhibits/${x.id}`, { method: 'DELETE' });
+  r = await guest('/api/content');
+  check('planche et Exposition rétablies', r.data.planche.map((b) => b.id).join() === plancheBefore.map((b) => b.id).join() && (await guest('/api/exhibits')).data.exhibits.length === exhibitsBefore.size);
+  for (const b of plancheBefore) {
+    r = await guest(b.image);
+    check(`image de ${b.name} intacte`, r.status === 200);
+  }
+}
 
 // Interrupteur click & collect
 r = await admin('/api/admin/services', { method: 'PATCH', body: { clickCollectEnabled: false, clickCollectMessage: 'Pause hivernale' } });
@@ -638,6 +722,40 @@ r = await admin('/api/admin/google');
 check('réglages Google admin', r.status === 200 && typeof r.data.keySet === 'boolean' && r.data.usage?.limit === 30 && !('apiKey' in r.data.config));
 r = await admin('/api/admin/google', { method: 'PATCH', body: { apiKey: 'pas une clé !' } });
 check('clé Google mal formée → 400', r.status === 400);
+{
+  const savedReview = (await admin('/api/admin/google')).data.config.reviewUrl || '';
+  for (const bad of ['https://exemple.test/avis', 'http://g.page/r/abc/review', 'g.page/r/abc']) {
+    r = await admin('/api/admin/google/review-link', { method: 'PATCH', body: { reviewUrl: bad } });
+    check(`lien d’avis refusé (${bad}) → 400`, r.status === 400);
+  }
+  r = await customer('/api/admin/google/review-link', { method: 'PATCH', body: { reviewUrl: 'https://g.page/r/recette/review' } });
+  check('lien d’avis réservé à l’admin', r.status === 401 || r.status === 403);
+  r = await admin('/api/admin/google/review-link', { method: 'PATCH', body: { reviewUrl: 'https://g.page/r/recette/review' } });
+  check('lien d’avis enregistré', r.status === 200 && r.data.custom === true && r.data.reviewLink === 'https://g.page/r/recette/review');
+  r = await guest('/api/content');
+  check('lien d’avis publié', r.data.reviewUrl === 'https://g.page/r/recette/review');
+  r = await admin('/api/admin/google/review-link', { method: 'PATCH', body: { reviewUrl: savedReview } });
+  check('lien d’avis restauré', r.status === 200 && (await admin('/api/admin/google')).data.config.reviewUrl === savedReview);
+}
+
+// Compteur de visites maison
+{
+  const day = (await admin('/api/admin/stats')).data;
+  const total = (k) => day.days.find((d) => d.date === day.today)?.[k] ?? -1;
+  const before = { visit: total('visit'), mobile: total('visit_mobile'), call: total('call') };
+  check('fréquentation : 60 jours', day.days.length === 60 && day.days.at(-1).date === day.today);
+  const send = (body, origin = BASE) => fetch(BASE + '/api/stats', { method: 'POST', headers: { 'content-type': 'text/plain', origin }, body: JSON.stringify(body) });
+  const res = await send({ e: 'visit', mobile: true });
+  check('visite comptée (204, sans cookie)', res.status === 204 && !res.headers.get('set-cookie'));
+  await send({ e: 'call' });
+  await send({ e: 'pirate' });
+  await send({ e: 'visit' }, 'https://exemple-malveillant.test');
+  const now = (await admin('/api/admin/stats')).data;
+  const t = (k) => now.days.find((d) => d.date === now.today)?.[k];
+  check('fréquentation : totaux du jour', t('visit') === before.visit + 1 && t('visit_mobile') === before.mobile + 1 && t('call') === before.call + 1 && !('pirate' in now.days[0]), JSON.stringify(now.days.at(-1)));
+  r = await customer('/api/admin/stats');
+  check('fréquentation réservée à l’admin', r.status === 401 || r.status === 403);
+}
 
 // Réseaux et chiffres (champs facultatifs du contenu)
 const siteContent = (await guest('/api/content')).data.content;
