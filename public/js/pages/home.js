@@ -313,7 +313,7 @@ function carte() {
   if (!groups.some((g) => g.id === menuGroup)) menuGroup = groups[0].id;
   return `<section class="section section--cream" id="carte">
     <div class="wrap">
-      ${sectionHead('La carte', 'La carte du', 'P’tit Resto.', '', 'section__head--split')}
+      ${sectionHead('Sur l’ardoise', 'La carte du', 'P’tit Resto.', '', 'section__head--split')}
       <div class="board" data-reveal>
         <div class="board__top"><span class="board__count">${state.products.filter((p) => p.slug !== 'le-gourmand').length} produits maison</span></div>
         <div data-menu-tabs>${tabs(groups, menuGroup, 'data-menu-tab', 'Familles de la carte')}</div>
