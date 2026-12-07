@@ -4,7 +4,7 @@
 // Données publiques (contenu, carte, exposition) : réseau d'abord, cache en secours.
 // Comptes, commandes, réservations et administration ne sont jamais mis en cache.
 
-const VERSION = 'pr29-v4';
+const VERSION = 'pr29-v5';
 const SHELL = ['/', '/app.css', '/js/main.js', '/js/util.js', '/js/api.js', '/js/store.js', '/js/photo-edit.js', '/js/tracker.js', '/js/planche.js', '/js/planche-editor.js',
   '/js/pages/home.js', '/js/pages/auth.js', '/js/pages/account.js', '/js/pages/admin.js', '/js/pages/expo.js',
   '/brand/logo-rond.webp', '/fonts/anton-latin-400-normal.woff2', '/fonts/fraunces-latin-700-italic.woff2', '/fonts/dm-sans-latin-400-normal.woff2'];

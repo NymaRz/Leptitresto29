@@ -384,7 +384,8 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
     linear-gradient(135deg, rgba(255, 224, 180, .05), transparent 45%, rgba(0, 0, 0, .22));
   box-shadow: inset .22vmin .3vmin .25vmin rgba(255, 214, 160, .2), inset .6vmin .8vmin 1.4vmin rgba(255, 214, 150, .07), inset -.4vmin -.6vmin 1vmin rgba(0, 0, 0, .4);
 }
-.planche__slot { --a: calc(var(--active) - var(--i) * var(--step)); position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: rotate(var(--a)) translateX(var(--radius)) rotate(calc(-1 * var(--a))); }
+/* Le burger suivant attend à droite (sens de lecture) : glisser vers la gauche l'amène. */
+.planche__slot { --a: calc(var(--active) + var(--i) * var(--step)); position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: rotate(var(--a)) translateX(var(--radius)) rotate(calc(-1 * var(--a))); }
 .planche__slot:has(.is-active) { z-index: 2; }
 /* Chaque burger se contre-tourne pour rester debout ; tous restent posés sur la planche. */
 .pburger {
@@ -422,6 +423,24 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 .planche__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; }
 .planche__actions .btn--gold { --hard: rgba(0, 0, 0, .55); }
 .planche__sep { opacity: .5; }
+.planche__actions:empty { display: none; }
+/* Prix seul, discret : la carte complète est juste en dessous. */
+.planche__price { margin: 0; color: var(--gold); font: italic 700 clamp(18px, 1.6vw, 24px)/1 var(--display); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+/* Coup de pouce « ça tourne » : une main glisse sur le bas du burger, une seule fois. */
+.planche__swipe {
+  position: absolute; left: 50%; bottom: 7%; z-index: 3;
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 7px 14px 7px; border-radius: 14px;
+  background: rgba(18, 14, 10, .58); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .25);
+  color: var(--bg); font-size: 11px; font-weight: 700; letter-spacing: .05em; white-space: nowrap;
+  transform: translate(-50%, 0); pointer-events: none;
+}
+.planche__swipe svg { display: block; }
+.planche__swipe .touch { display: none; }
+@media (hover: none) { .planche__swipe .mouse { display: none; } .planche__swipe .touch { display: inline; } }
+/* À la souris, le texte près des flèches suffit : seule la planche s'amorce. */
+@media (hover: hover) and (pointer: fine) { .planche__swipe { display: none; } }
 .planche__more { color: var(--muted-light); font-size: 15px; font-weight: 600; text-decoration: none; border-bottom: 1px solid rgba(189, 178, 162, .45); padding-bottom: 2px; transition: color .2s, border-color .2s; }
 .planche__more:hover { color: var(--surface); border-color: var(--gold); }
 

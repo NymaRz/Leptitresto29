@@ -213,21 +213,17 @@ function weeklyStub() {
 
 // Boutons sous le burger de la planche : commande directe s'il est relié à la carte, sinon commande ou carte.
 function plancheActions(b) {
+  // La carte est juste en dessous : pas de gros bouton « Voir la carte », seulement le prix, discret.
+  // Le bouton reste quand il fait gagner un geste : ajouter ce burger au panier.
   const s = state.services;
   const product = b.productId ? state.products.find((p) => p.id === b.productId) : null;
   const cents = b.priceCents ?? product?.priceCents ?? null;
-  const price = cents != null ? `<span class="planche__sep" aria-hidden="true">•</span><span>${money(cents)}</span>` : '';
-  const label = (text) => ` aria-label="${esc(`${text} ${b.name}${cents != null ? `, ${money(cents)}` : ''}`)}"`;
-  let main;
-  if (s.clickCollect.enabled && product?.soldOut) main = `<span class="stamp stamp--light">Épuisé aujourd’hui</span>`;
-  else if (s.clickCollect.enabled && product) main = `<button type="button" class="btn btn--gold btn--lg" data-add-product="${esc(product.id)}"${label('Commander')}>${icon('bag')}<span>Je le commande</span>${price}</button>`;
-  else if (s.clickCollect.enabled) main = `<a class="btn btn--gold btn--lg" href="#commander">${icon('bag')}<span>Commander à emporter</span>${price}</a>`;
-  else main = `<a class="btn btn--gold btn--lg" href="#carte">${icon('book')}<span>Voir la carte</span>${price}</a>`;
-  // Lien secondaire : jamais deux liens vers la carte côte à côte.
-  const more = s.reservations.enabled ? '<a class="planche__more" href="#reserver">Réserver une table</a>'
-    : s.clickCollect.enabled ? '<a class="planche__more" href="#carte">Toute la carte</a>'
-    : '<a class="planche__more" href="#resto">Nous trouver</a>';
-  return main + more;
+  if (s.clickCollect.enabled && product?.soldOut) return `<span class="stamp stamp--light">Épuisé aujourd’hui</span>`;
+  if (s.clickCollect.enabled && product) {
+    const price = cents != null ? `<span class="planche__sep" aria-hidden="true">•</span><span>${money(cents)}</span>` : '';
+    return `<button type="button" class="btn btn--gold btn--lg" data-add-product="${esc(product.id)}" aria-label="${esc(`Commander ${b.name}${cents != null ? `, ${money(cents)}` : ''}`)}">${icon('bag')}<span>Je le commande</span>${price}</button>`;
+  }
+  return cents != null ? `<p class="planche__price">${money(cents)}</p>` : '';
 }
 
 function hero() {

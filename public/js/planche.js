@@ -9,10 +9,13 @@ import { esc, icon, safeImage } from './util.js';
 export const MAX_BOARD = 6;
 const DURATION = 900;
 const DRAG_DEG_PER_PX = 0.15;
-const DRAG_THRESHOLD = 70;
-const FLICK_VELOCITY = 0.45;
+const DRAG_THRESHOLD = 45;
+const FLICK_VELOCITY = 0.3;
+const HINT_KEY = 'planche-tournee';
 const AUTOPLAY_DELAY = 7000;
 const TILTS = [-2, 2, -1, 2, -2, 1];
+// Main qui glisse (icône « pointer » de Lucide, licence ISC).
+const HAND = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 14a8 8 0 0 1-8 8"/><path d="M18 11v-1a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1"/><path d="M10 9.5V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v10"/><path d="M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>';
 // Lumières floues de la salle : position (%), taille (vmin), couleur, opacité, profondeur (parallaxe).
 const BOKEH = [
   [6, 8, 22, '232,189,74', .16, .8], [18, 64, 14, '255,170,90', .11, .5], [30, 18, 9, '255,214,150', .15, .3],
@@ -20,6 +23,7 @@ const BOKEH = [
   [70, 30, 8, '255,190,110', .12, .25], [12, 34, 7, '255,214,150', .16, .2],
 ];
 
+let hintPlayed = false;
 let introPlayed = false; // l'entrée animée n'est jouée qu'une fois par visite
 
 const mod = (n, m) => ((n % m) + m) % m;
@@ -278,8 +282,9 @@ export function mountPlanche(section, { burgers, actions }) {
     if (N < 2 || st.busy || st.drag || target === st.index) return false;
     const dir = direction || (mod(target - st.index, N) <= N / 2 ? 1 : -1);
     const steps = dir > 0 ? mod(target - st.index, N) : mod(st.index - target, N);
+    endHint();
     st.busy = true;
-    st.rotation += dir * steps * STEP;
+    st.rotation -= dir * steps * STEP; // le suivant arrive de la droite : la planche tourne dans le sens inverse des aiguilles
     st.index = target;
     const ms = reduced ? 1 : options.duration || DURATION * (steps > 1 ? 1.25 : 1);
     setDuration(ms);
@@ -295,7 +300,7 @@ export function mountPlanche(section, { burgers, actions }) {
     });
     return true;
   }
-  const userGo = (index, dir) => { st.stopped = true; stopAutoplay(); return goTo(index, dir); };
+  const userGo = (index, dir) => { st.stopped = true; stopAutoplay(); rememberTurn(); return goTo(index, dir); };
 
   // --- Défilement automatique doux : s'arrête dès que le visiteur touche à la planche ---
   function stopAutoplay() { clearTimeout(st.timer); st.timer = 0; }
@@ -304,6 +309,47 @@ export function mountPlanche(section, { burgers, actions }) {
     if (N < 2 || st.stopped || reduced || document.hidden || !st.visible || st.hover || section.matches(':focus-within')) return;
     st.timer = setTimeout(() => { if (!goTo(st.index + 1, 1)) schedule(); }, AUTOPLAY_DELAY);
   }
+
+  // --- Coup de pouce discret : une main montre qu'on peut faire tourner la planche ---
+  // Une fois par visite, et plus jamais une fois que le visiteur l'a tournée lui-même.
+  const hint = { el: null, timers: [], start: 0 };
+  function rememberTurn() { try { localStorage.setItem(HINT_KEY, '1'); } catch { /* stockage indisponible */ } }
+  function endHint() {
+    clearTimeout(hint.start);
+    hint.timers.forEach(clearTimeout);
+    hint.timers = [];
+    const el = hint.el;
+    hint.el = null;
+    if (!el) return;
+    el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 250, fill: 'forwards' }).onfinish = () => el.remove();
+    if (!st.busy && !st.drag) { setDuration(DURATION); applyRotation(st.rotation); }
+  }
+  function showHint() {
+    if (hintPlayed || N < 2 || reduced || st.stopped || st.busy || st.drag || !st.visible || !st.alive) return;
+    try { if (localStorage.getItem(HINT_KEY)) return; } catch { /* stockage indisponible : on montre quand même */ }
+    hintPlayed = true;
+    const el = document.createElement('div');
+    el.className = 'planche__swipe';
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = `${HAND}<span class="mouse">Glissez ou cliquez un burger</span><span class="touch">Glissez pour faire tourner</span>`;
+    els[st.index].append(el);
+    hint.el = el;
+    el.animate([{ opacity: 0, transform: 'translate(-50%, 8px)' }, { opacity: 1, transform: 'translate(-50%, 0)' }], { duration: 450, easing: easeOut, fill: 'backwards' });
+    el.querySelector('svg').animate([
+      { transform: 'translateX(16px) rotate(10deg)', opacity: 0 },
+      { transform: 'translateX(16px) rotate(10deg)', opacity: 1, offset: 0.15 },
+      { transform: 'translateX(-16px) rotate(-4deg)', opacity: 1, offset: 0.7 },
+      { transform: 'translateX(-16px) rotate(-4deg)', opacity: 0 },
+    ], { duration: 1500, iterations: 2, delay: 150, easing: 'ease-in-out' });
+    const later = (ms, fn) => hint.timers.push(setTimeout(fn, ms));
+    // La planche suit la main : elle s'amorce de quelques degrés, puis revient en place.
+    for (const t0 of [420, 1920]) {
+      later(t0, () => { if (!st.busy && !st.drag) { setDuration(560); applyRotation(st.rotation - 7); } });
+      later(t0 + 640, () => { if (!st.busy && !st.drag) { setDuration(700); applyRotation(st.rotation); } });
+    }
+    later(3500, endHint);
+  }
+  const queueHint = (ms) => { clearTimeout(hint.start); hint.start = setTimeout(showHint, ms); };
 
   // --- Cuisson des burgers ---
   let bakedWidth = 0;
@@ -337,6 +383,7 @@ export function mountPlanche(section, { burgers, actions }) {
 
   // --- Interactions ---
   on(section, 'pointerdown', (e) => {
+    endHint();
     if (N < 2 || (e.pointerType === 'mouse' && e.button !== 0)) return;
     if (st.busy || st.drag || e.target.closest('button, a, input')) return;
     st.drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, moved: false, target: e.target, samples: [{ x: e.clientX, t: performance.now() }] };
@@ -356,6 +403,7 @@ export function mountPlanche(section, { burgers, actions }) {
       if (Math.abs(d.dx) < 6) return;
       d.moved = true;
       st.stopped = true;
+      rememberTurn();
       stopAutoplay();
       section.classList.add('is-dragging');
       try { section.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
@@ -382,8 +430,8 @@ export function mountPlanche(section, { burgers, actions }) {
     const v = (last.x - first.x) / Math.max(1, last.t - first.t);
     const flick = Math.abs(v) > FLICK_VELOCITY && Math.sign(v) === Math.sign(d.dx);
     if (e.type === 'pointerup' && (Math.abs(d.dx) > DRAG_THRESHOLD || flick)) {
-      const dir = Math.sign(d.dx);
-      const remaining = Math.abs(st.rotation + dir * STEP - live) / STEP;
+      const dir = -Math.sign(d.dx); // glisser vers la gauche = burger suivant
+      const remaining = Math.abs(st.rotation - dir * STEP - live) / STEP;
       goTo(st.index + dir, dir, { duration: DURATION * clamp(remaining, 0.45, 1.15) });
     } else {
       st.busy = true;
@@ -395,7 +443,9 @@ export function mountPlanche(section, { burgers, actions }) {
   };
   on(section, 'pointerup', release);
   on(section, 'pointercancel', release);
-  on(section, 'lostpointercapture', (e) => { if (st.drag?.moved && e.pointerId === st.drag.id) release(e); });
+  // Au doigt, le navigateur « tient » d'abord le pointeur sur l'image touchée : quand la planche le reprend,
+  // l'image signale une perte qui remonte jusqu'ici. Seule une perte de la planche elle-même compte.
+  on(section, 'lostpointercapture', (e) => { if (e.target === section && st.drag?.moved && e.pointerId === st.drag.id) release(e); });
   on(section, 'click', (e) => {
     const nav = e.target.closest('[data-planche-nav]');
     if (nav) { const dir = Number(nav.dataset.plancheNav); userGo(st.index + dir, dir); }
@@ -447,6 +497,7 @@ export function mountPlanche(section, { burgers, actions }) {
       applyRotation(0);
       applyStates();
       schedule();
+      queueHint(1800);
       return;
     }
     introPlayed = true;
@@ -477,6 +528,7 @@ export function mountPlanche(section, { burgers, actions }) {
     setDuration(DURATION);
     st.busy = false;
     schedule();
+    queueHint(900);
   }
   applyStates();
   start();
@@ -489,6 +541,7 @@ export function mountPlanche(section, { burgers, actions }) {
     stopAutoplay();
     clearTimeout(st.swap);
     clearTimeout(resizeTimer);
+    endHint();
     cancelAnimationFrame(px.raf);
     anims.forEach((a) => a.cancel());
   };
