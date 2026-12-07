@@ -10,6 +10,7 @@ export const state = {
   products: [],
   exhibits: [],
   photos: {},
+  planche: [],
 };
 
 export async function loadPublic() {
@@ -26,6 +27,7 @@ export async function loadPublic() {
   state.user = session.user;
   state.exhibits = expo.exhibits;
   state.photos = content.photos || {};
+  state.planche = content.planche || [];
 }
 
 export async function refreshSession() {

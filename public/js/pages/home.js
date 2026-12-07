@@ -4,6 +4,7 @@ import { $, $$, esc, money, safeImage, parisNow, addDays, weekdayOf, DAY_NAMES, 
 import { api } from '../api.js';
 import { state, menuGroups, gourmandProduct } from '../store.js';
 import { refreshTracker } from '../tracker.js';
+import { plancheHtml, mountPlanche } from '../planche.js';
 
 // ---------- État de la page ----------
 
@@ -16,6 +17,7 @@ let carouselIndex = 0;
 let carouselTimer = null;
 let liveTimer = null;
 let slotTimer = null;
+let plancheCleanup = null;
 
 const telHref = () => 'tel:' + (state.content.phone || '').replace(/[^\d+]/g, '');
 const mapsHref = () => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(`${state.content.restaurantName} ${state.content.address}`);
@@ -209,9 +211,29 @@ function weeklyStub() {
   </div>`;
 }
 
+// Boutons sous le burger de la planche : commande directe s'il est relié à la carte, sinon commande ou carte.
+function plancheActions(b) {
+  const s = state.services;
+  const product = b.productId ? state.products.find((p) => p.id === b.productId) : null;
+  const cents = b.priceCents ?? product?.priceCents ?? null;
+  const price = cents != null ? `<span class="planche__sep" aria-hidden="true">•</span><span>${money(cents)}</span>` : '';
+  const label = (text) => ` aria-label="${esc(`${text} ${b.name}${cents != null ? `, ${money(cents)}` : ''}`)}"`;
+  let main;
+  if (s.clickCollect.enabled && product?.soldOut) main = `<span class="stamp stamp--light">Épuisé aujourd’hui</span>`;
+  else if (s.clickCollect.enabled && product) main = `<button type="button" class="btn btn--gold btn--lg" data-add-product="${esc(product.id)}"${label('Commander')}>${icon('bag')}<span>Je le commande</span>${price}</button>`;
+  else if (s.clickCollect.enabled) main = `<a class="btn btn--gold btn--lg" href="#commander">${icon('bag')}<span>Commander à emporter</span>${price}</a>`;
+  else main = `<a class="btn btn--gold btn--lg" href="#carte">${icon('book')}<span>Voir la carte</span>${price}</a>`;
+  // Lien secondaire : jamais deux liens vers la carte côte à côte.
+  const more = s.reservations.enabled ? '<a class="planche__more" href="#reserver">Réserver une table</a>'
+    : s.clickCollect.enabled ? '<a class="planche__more" href="#carte">Toute la carte</a>'
+    : '<a class="planche__more" href="#resto">Nous trouver</a>';
+  return main + more;
+}
+
 function hero() {
   const c = state.content;
   const s = state.services;
+  if (state.planche?.length) return plancheHtml(state.planche, { actions: plancheActions, admin: isAdmin(), heading: `${c.restaurantName} · ${c.heroTitle}` });
   return `<section class="hero" id="top">
     <div class="hero__glow" aria-hidden="true"></div>
     <div class="wrap hero__grid">
@@ -802,6 +824,8 @@ export function mount(root) {
     carouselTimer = setInterval(() => { if (!document.hidden && !car.matches(':hover, :focus-within')) showSlide(carouselIndex + 1); }, 6000);
   }
   setupTilt(root);
+  plancheCleanup?.();
+  plancheCleanup = mountPlanche($('[data-planche]', root), { burgers: state.planche || [], actions: plancheActions });
   // Statut d'ouverture et horaires du jour, mis à jour chaque minute.
   liveTimer = setInterval(() => {
     const s = openStatus();
@@ -825,9 +849,9 @@ export function mount(root) {
     const dot = t.closest('[data-carousel-dot]');
     if (dot) return showSlide(Number(dot.dataset.carouselDot));
 
-    const weekly = t.closest('[data-add-weekly]');
+    const weekly = t.closest('[data-add-weekly], [data-add-product]');
     if (weekly) {
-      const p = weeklyProduct();
+      const p = weekly.dataset.addProduct ? state.products.find((x) => x.id === weekly.dataset.addProduct) : weeklyProduct();
       if (!p) return;
       const group = menuGroups().find((g) => g.products.some((x) => x.id === p.id));
       if (group && group.id !== order.group) {
@@ -963,6 +987,8 @@ export function mount(root) {
 }
 
 export function unmount() {
+  plancheCleanup?.();
+  plancheCleanup = null;
   clearInterval(carouselTimer);
   clearInterval(liveTimer);
   clearInterval(slotTimer);

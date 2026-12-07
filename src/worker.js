@@ -18,6 +18,10 @@ const LOGIN_MAX_FAILURES = { email: 10, ip: 30 };
 const LOGIN_WINDOW_SECONDS = 15 * 60;
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 const MAX_SLIDES = 20;
+// Planche des burgers de l'accueil : 6 burgers posés au plus, galerie des détourés réutilisables.
+const MAX_BOARD = 6;
+const MAX_CUTOUTS = 300;
+const CUTOUTS_PER_DAY = 150; // détourages automatiques par jour (offre gratuite Cloudflare Images : 5 000 par mois)
 const BOOKING_HORIZON_DAYS = 90;
 const CATEGORIES = ['BURGER', 'ACCOMPAGNEMENT', 'BOISSON', 'DESSERT'];
 const ORDER_STATUSES = ['TO_PREPARE', 'PREPARING', 'READY', 'COLLECTED', 'CANCELLED'];
@@ -300,12 +304,103 @@ async function storeUploadedImage(env, file) {
   return { id, key, image: '/' + key };
 }
 
-// Une photo stockée n'est effacée que si plus rien ne l'utilise (carrousel ou exposition).
+// Une photo stockée n'est effacée que si plus rien ne l'utilise (carrousel, exposition, carte, planche).
 async function releaseImage(env, objectKey) {
   if (!objectKey) return;
   const used = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM slides WHERE object_key = ?1) + (SELECT COUNT(*) FROM exhibits WHERE object_key = ?1)
-    + (SELECT COUNT(*) FROM products WHERE object_key = ?1) + (SELECT COUNT(*) FROM config WHERE key = 'photos' AND instr(value, ?1) > 0) AS n`).bind(objectKey).first();
+    + (SELECT COUNT(*) FROM products WHERE object_key = ?1) + (SELECT COUNT(*) FROM burger_cutouts WHERE object_key = ?1)
+    + (SELECT COUNT(*) FROM config WHERE key = 'photos' AND instr(value, ?1) > 0) AS n`).bind(objectKey).first();
   if (!used.n) await env.MEDIA.delete(objectKey);
+}
+
+// ---------- Planche des burgers ----------
+
+function cutoutView(c) {
+  let tags = [];
+  try { tags = JSON.parse(c.tags || '[]'); } catch { /* étiquettes illisibles : ignorées */ }
+  return {
+    id: c.id, name: c.name, label: c.label, description: c.description, tags: Array.isArray(tags) ? tags.slice(0, 3) : [],
+    priceCents: c.price_cents ?? null, productId: c.product_id || null, image: c.image,
+    width: c.width || null, height: c.height || null, position: c.board_position ?? null, createdAt: c.created_at,
+  };
+}
+
+// Positions 1, 2, 3… sans trou, dans l'ordre actuel.
+async function renumberBoard(env) {
+  const { results } = await env.DB.prepare('SELECT id FROM burger_cutouts WHERE board_position IS NOT NULL ORDER BY board_position, created_at').all();
+  if (results.length) await env.DB.batch(results.map((r, i) => env.DB.prepare('UPDATE burger_cutouts SET board_position = ? WHERE id = ?').bind(i + 1, r.id)));
+}
+
+async function listCutouts(env, { boardOnly = false } = {}) {
+  const { results } = await env.DB.prepare(boardOnly
+    ? 'SELECT * FROM burger_cutouts WHERE board_position IS NOT NULL ORDER BY board_position LIMIT ?'
+    : 'SELECT * FROM burger_cutouts ORDER BY board_position IS NULL, board_position, created_at DESC LIMIT ?').bind(boardOnly ? MAX_BOARD : MAX_CUTOUTS).all();
+  return results.map(cutoutView);
+}
+
+// Champs d'un burger détouré (nom, étiquette, description, 3 ingrédients, prix, produit de la carte).
+async function cutoutInput(env, body, partial = false) {
+  const out = {};
+  const has = (k) => !partial || k in body;
+  if (has('name')) out.name = text(body.name, { field: 'Le nom du burger', min: 1, max: 60 });
+  if (has('label')) out.label = text(body.label, { field: 'L’étiquette', max: 40 }) || 'Burger de la semaine';
+  if (has('description')) out.description = text(body.description, { field: 'La description', max: 220 });
+  if (has('tags')) {
+    let tags = body.tags;
+    if (typeof tags === 'string') { try { tags = JSON.parse(tags); } catch { tags = tags.split(','); } }
+    if (!Array.isArray(tags)) tags = [];
+    out.tags = JSON.stringify(tags.map((t) => text(t, { field: 'Un ingrédient', max: 32 })).filter(Boolean).slice(0, 3));
+  }
+  if (has('priceCents')) {
+    const raw = body.priceCents;
+    out.price_cents = raw === null || raw === '' || raw === undefined ? null : integer(raw, { field: 'Le prix (en centimes)', min: 0, max: 100000 });
+  }
+  if (has('productId')) {
+    const id = body.productId ? String(body.productId) : '';
+    if (id) {
+      const p = await env.DB.prepare('SELECT id FROM products WHERE id = ?').bind(id).first();
+      if (!p) throw new HttpError(400, 'Produit de la carte introuvable.');
+    }
+    out.product_id = id || null;
+  }
+  for (const [k, v] of Object.entries(out)) if (typeof v === 'string' && k !== 'tags' && hasLink(v)) throw new HttpError(400, 'Les liens ne sont pas acceptés dans les textes.');
+  return out;
+}
+
+// Détourage automatique par Cloudflare Images (modèle BiRefNet) : renvoie un PNG à fond transparent.
+async function removeBackground(env, file) {
+  if (env.CUTOUT_MOCK === '1') return new Response(file, { headers: { 'content-type': file.type } }); // tests locaux uniquement
+  if (!env.IMAGES) throw new HttpError(503, 'Le détourage automatique n’est pas disponible ici : utilisez la gomme.');
+  try {
+    const result = await env.IMAGES.input(file.stream()).transform({ segment: 'foreground' }).output({ format: 'image/png' });
+    const bytes = await result.response().arrayBuffer();
+    if (!bytes.byteLength) throw new Error('image vide');
+    return new Response(bytes, { headers: { 'content-type': 'image/png' } });
+  } catch (error) {
+    console.error('Détourage', error?.message);
+    throw new HttpError(502, 'Le détourage automatique n’a pas fonctionné sur cette photo. Réessayez, ou détourez à la gomme.');
+  }
+}
+
+// Image finale envoyée par l'éditeur (PNG ou WebP transparent) : convertie en WebP si possible, puis rangée dans KV.
+async function storeCutoutImage(env, file) {
+  if (!file || typeof file === 'string') throw new HttpError(400, 'Image du burger manquante.');
+  const type = IMAGE_TYPES[file.type];
+  if (!type || file.type === 'image/jpeg') throw new HttpError(400, 'L’image détourée doit être en PNG ou WebP.');
+  if (file.size > MAX_UPLOAD_BYTES) throw new HttpError(413, 'L’image dépasse 4 Mo.');
+  let bytes = new Uint8Array(await file.arrayBuffer());
+  if (!type.magic(bytes)) throw new HttpError(400, "Le fichier n'est pas une image valide.");
+  let contentType = file.type;
+  if (env.IMAGES && file.type === 'image/png' && env.CUTOUT_MOCK !== '1') {
+    try {
+      const webp = await (await env.IMAGES.input(new Blob([bytes]).stream()).output({ format: 'image/webp', quality: 88 })).response();
+      if (webp.ok) { bytes = new Uint8Array(await webp.arrayBuffer()); contentType = 'image/webp'; }
+    } catch { /* on garde le PNG */ }
+  }
+  const id = crypto.randomUUID();
+  const key = `media/${id}.${IMAGE_TYPES[contentType].ext}`;
+  await env.MEDIA.put(key, bytes, { metadata: { contentType } });
+  return { id, key, image: '/' + key };
 }
 
 async function listExhibits(env) {
@@ -514,6 +609,7 @@ async function handleApi(request, env, url) {
       content: await getConfig(env, 'content', {}),
       photos: Object.fromEntries(SITE_PHOTO_SLOTS.map((k) => [k, photos[k].image])),
       slides: await listSlides(env),
+      planche: await listCutouts(env, { boardOnly: true }),
       services: {
         clickCollect: { enabled: settings.clickCollectEnabled, message: settings.clickCollectMessage },
         reservations: { enabled: settings.reservationsEnabled, message: settings.reservationsMessage, maxGuests: MAX_GUESTS },
@@ -1045,6 +1141,79 @@ async function handleApi(request, env, url) {
     }
     await setConfig(env, 'content', content);
     return json({ content });
+  }
+
+  // --- Planche des burgers ---
+  if (method === 'GET' && path === '/api/admin/burgers') return json({ burgers: await listCutouts(env), maxBoard: MAX_BOARD });
+
+  // Détourage automatique d'une photo (rien n'est enregistré : l'éditeur renvoie ensuite l'image finale).
+  if (method === 'POST' && path === '/api/admin/burgers/cutout') {
+    let form;
+    try { form = await request.formData(); } catch { throw new HttpError(400, 'Envoi de la photo invalide.'); }
+    const file = form.get('image');
+    if (!file || typeof file === 'string') throw new HttpError(400, 'Choisissez une photo.');
+    if (!IMAGE_TYPES[file.type]) throw new HttpError(400, 'Formats acceptés : PNG, JPEG ou WebP.');
+    if (file.size > MAX_UPLOAD_BYTES) throw new HttpError(413, 'La photo dépasse 4 Mo.');
+    if (!IMAGE_TYPES[file.type].magic(new Uint8Array(await file.slice(0, 12).arrayBuffer()))) throw new HttpError(400, "Le fichier n'est pas une image valide.");
+    await rateLimit(env, `cutout:${parisNow().date}`, CUTOUTS_PER_DAY, 86400, 'Trop de détourages aujourd’hui : réessayez demain.');
+    const res = await removeBackground(env, file);
+    return new Response(res.body, { headers: { 'content-type': res.headers.get('content-type') || 'image/png', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+  }
+
+  if (method === 'POST' && path === '/api/admin/burgers') {
+    let form;
+    try { form = await request.formData(); } catch { throw new HttpError(400, 'Envoi du burger invalide.'); }
+    const body = Object.fromEntries([...form.entries()].filter(([, v]) => typeof v === 'string'));
+    const fields = await cutoutInput(env, body);
+    const width = Number(body.width) > 0 ? Math.min(4000, Math.round(Number(body.width))) : null;
+    const height = Number(body.height) > 0 ? Math.min(4000, Math.round(Number(body.height))) : null;
+    const count = await env.DB.prepare('SELECT COUNT(*) AS n, COUNT(board_position) AS onBoard, COALESCE(MAX(board_position), 0) AS last FROM burger_cutouts').first();
+    if (count.n >= MAX_CUTOUTS) throw new HttpError(400, `La galerie contient déjà ${MAX_CUTOUTS} burgers : supprimez-en d’anciens.`);
+    const onBoard = body.onBoard === 'true' || body.onBoard === '1';
+    if (onBoard && count.onBoard >= MAX_BOARD) throw new HttpError(400, `La planche porte déjà ${MAX_BOARD} burgers : retirez-en un d’abord.`);
+    const stored = await storeCutoutImage(env, form.get('image'));
+    const position = onBoard ? count.last + 1 : null;
+    await env.DB.prepare(`INSERT INTO burger_cutouts (id, name, label, description, tags, price_cents, product_id, image, object_key, width, height, board_position)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(stored.id, fields.name, fields.label, fields.description, fields.tags, fields.price_cents, fields.product_id, stored.image, stored.key, width, height, position).run();
+    if (onBoard) await renumberBoard(env);
+    const row = await env.DB.prepare('SELECT * FROM burger_cutouts WHERE id = ?').bind(stored.id).first();
+    return json({ burger: cutoutView(row) }, 201);
+  }
+
+  // Ordre de la planche : liste complète des burgers posés (6 au plus), dans l'ordre d'affichage.
+  if (method === 'PUT' && path === '/api/admin/planche') {
+    const body = await readJson(request);
+    const ids = Array.isArray(body.ids) ? body.ids.map(String) : null;
+    if (!ids || ids.some((id) => !/^[\w-]{1,64}$/.test(id))) throw new HttpError(400, 'Liste de burgers invalide.');
+    if (new Set(ids).size !== ids.length) throw new HttpError(400, 'Un burger ne peut être posé qu’une fois.');
+    if (ids.length > MAX_BOARD) throw new HttpError(400, `La planche porte ${MAX_BOARD} burgers au maximum.`);
+    if (ids.length) {
+      const { results } = await env.DB.prepare(`SELECT id FROM burger_cutouts WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+      if (results.length !== ids.length) throw new HttpError(404, 'Burger introuvable dans la galerie.');
+    }
+    await env.DB.batch([
+      env.DB.prepare('UPDATE burger_cutouts SET board_position = NULL WHERE board_position IS NOT NULL'),
+      ...ids.map((id, i) => env.DB.prepare('UPDATE burger_cutouts SET board_position = ? WHERE id = ?').bind(i + 1, id)),
+    ]);
+    return json({ planche: await listCutouts(env, { boardOnly: true }) });
+  }
+
+  if ((m = path.match(/^\/api\/admin\/burgers\/([\w-]{1,64})$/))) {
+    const row = await env.DB.prepare('SELECT * FROM burger_cutouts WHERE id = ?').bind(m[1]).first();
+    if (!row) throw new HttpError(404, 'Burger introuvable dans la galerie.');
+    if (method === 'PATCH') {
+      const fields = await cutoutInput(env, await readJson(request), true);
+      const keys = Object.keys(fields);
+      if (keys.length) await env.DB.prepare(`UPDATE burger_cutouts SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => fields[k]), row.id).run();
+      return json({ burger: cutoutView(await env.DB.prepare('SELECT * FROM burger_cutouts WHERE id = ?').bind(row.id).first()) });
+    }
+    if (method === 'DELETE') {
+      await env.DB.prepare('DELETE FROM burger_cutouts WHERE id = ?').bind(row.id).run();
+      if (row.board_position) await renumberBoard(env);
+      await releaseImage(env, row.object_key);
+      return json({ ok: true });
+    }
   }
 
   if (method === 'POST' && path === '/api/admin/carousel') {

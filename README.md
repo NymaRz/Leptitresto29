@@ -9,7 +9,7 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
 - **Design** : identité « affiche de burger joint », dans la direction artistique d'origine (or `#e8bd4a`, crème `#f4ede1`, noir `#161412`) et avec ses textes. Grands titres condensés **Anton** en capitales, accents en italique Fraunces, texte DM Sans ; polices hébergées par le site (aucune requête vers Google ; Anton sous licence libre OFL, `public/fonts/anton-OFL.txt`). Aplats or et noir francs, contours et ombres nettes, bandeaux inclinés qui défilent, carte façon tableau noir, léger grain d'impression. Les animations se coupent si le téléphone le demande (« réduire les animations »).
 - **Accueil** :
   - bandeau du haut : état d'ouverture **en direct avec compte à rebours** (« Ouvert · ferme dans 25 min ») et téléphone, sur toutes les pages ;
-  - premier écran : grand titre, carrousel des burgers de la semaine qui suit légèrement la souris, étiquette **« Burger de la semaine · 11,50 € — Je le commande »** qui l'ajoute au panier en un geste ;
+  - premier écran : **la planche des burgers**. Une planche en bois tourne et présente jusqu'à **6 burgers détourés**, tous posés dessus en même temps. On passe de l'un à l'autre au clic sur un burger, aux flèches, au clavier, en glissant au doigt ou au pavé tactile. Le défilement automatique (toutes les 7 s) s'arrête dès qu'on touche à la planche. À gauche, le nom, la description, trois mots-clés, et un bouton **« Je le commande · 11,50 € »** qui l'ajoute au panier en un geste. Sur téléphone, le texte passe au-dessus et la planche en dessous, avec les burgers voisins qui dépassent sur les côtés ;
   - **carte avec recherche instantanée** (sans se soucier des accents, raccourci clavier « / ») et onglets par famille ; produits **épuisés du jour** signalés par un tampon ;
   - click & collect avec panier en forme de ticket et **étapes** (panier → créneau → validation) ; **le panier est mémorisé** (il reste là si on ferme la page), compteur dans l'en-tête, petite animation quand on ajoute un produit ;
   - créneaux de retrait et de réservation avec **places restantes** (« Plus que 2 », « Dernière place »), **revérifiés toutes les 45 secondes** : un créneau qui se remplit disparaît et le client est prévenu ;
@@ -41,7 +41,7 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
   - modification du nom, du téléphone et du mot de passe ; suppression du compte.
   - Mot de passe oublié : le restaurant génère un mot de passe provisoire depuis l'admin et le communique par téléphone.
 - **Back-office** (`/admin`), pensé pour être compris sans mode d'emploi :
-  - menu regroupé en trois parties (**Au quotidien** : Aujourd'hui, Cuisine en direct, Clients ; **Le site** : La carte, Burger de la semaine, Exposition, Textes du site ; **Réglages** : Horaires & services, Caisse L'Addition, Mon compte), en tiroir sur téléphone ;
+  - menu regroupé en trois parties (**Au quotidien** : Aujourd'hui, Cuisine en direct, Clients ; **Le site** : La carte, La planche des burgers, Exposition, Textes du site ; **Réglages** : Horaires & services, Caisse L'Addition, Mon compte), en tiroir sur téléphone ;
   - écran **Aujourd'hui** qui commence par « ce qu'il y a à faire » (clients à valider, commandes à préparer ou prêtes, prochaine table avec bouton d'appel), puis le suivi jour / semaine / mois, mis à jour automatiquement toutes les 30 secondes (nouvelles commandes, réservations et inscriptions signalées) ;
   - boutons avec du texte (« Valider », « Bloquer », « Mot de passe provisoire », « Passer à l'exposition »…), un seul sélecteur de statut coloré par ligne ;
   - **Cuisine en direct** : les commandes du jour en trois colonnes (à préparer, en préparation, prêtes), mises à jour toutes les 15 secondes ; un bouton fait avancer chaque commande (le client le voit aussitôt), commandes en retard signalées en rouge, **ticket imprimable** (format caisse 72 mm), **signal sonore** et notification à chaque nouvelle commande, total du jour ;
@@ -51,10 +51,17 @@ Ce dépôt remplace l'hébergement ChatGPT Sites. Le site tourne sur **Cloudflar
   - **fermetures exceptionnelles** d'une journée ou d'un créneau ;
   - **Relier la caisse** : guide pas à pas écrit pour être suivi sans connaissances techniques, avec deux chemins au choix : **A. avec Chift** (conseillé, 9 étapes) ou **B. directement avec L'Addition** (5 étapes). Chaque étape dit où aller (L'Addition, Chift, le site), quoi faire, « c'est bon quand… » et « bloqué ? ». Messages prêts à copier pour Chift et L'Addition, codes Chift saisis dans l'étape même, test de connexion avec des messages d'erreur clairs, **code secret de la caisse créé en un clic** (affiché une seule fois, seule son empreinte est gardée). Le site coche lui-même les étapes qu'il peut vérifier, et la progression est enregistrée ;
   - **caisse L'Addition** : état réel de la liaison, seuils de fermeture, réglages techniques (Chift, envoi direct) rangés à part ;
-  - carte avec recherche, ajout replié et photo par produit ; textes du site ; burger de la semaine (photo déposée, nom, passage à l'exposition) ; **exposition** ;
+  - carte avec recherche, ajout replié et photo par produit ; textes du site ; **exposition** ;
+  - **la planche des burgers** (`/admin/planche`), en trois étapes :
+    1. **Nouveau burger** : déposer une photo prise au téléphone (glisser-déposer ou appareil photo).
+    2. **Détourage automatique** : le fond disparaît tout seul. Deux outils permettent de retoucher : **Gomme** (enlève un reste de fond) et **Restaurer** (repeint un morceau effacé par erreur). On règle la taille du pinceau, on peut annuler et recommencer, et voir le résultat sur la planche ou sur un damier.
+    3. **Infos** : nom, petit titre, description, trois mots-clés, prix, et le produit de la carte à ajouter au panier. Puis **« Poser sur la planche »** ou **« Garder dans la galerie »**.
+    - Sur la planche : **6 burgers au maximum**, ordre réglable avec les flèches, « Retirer » le renvoie dans la galerie.
+    - La **galerie** garde tous les burgers déjà détourés (300 au maximum) : on les repose sur la planche en un clic, sans refaire de détourage.
   - **Mon compte** : changement du mot de passe administrateur.
-- **Exposition** (`/exposition`) : galerie des burgers de la semaine passés, avec agrandissement, flèches, clavier, balayage sur mobile et partage. Un burger du carrousel y passe d'un clic (« Exposer »).
-- **Photos par glisser-déposer** : connecté en administrateur, le bouton « Modifier les photos » du site permet de déposer une image directement sur un burger du carrousel, un produit de la carte, une photo du resto ou de l'exposition. Sur téléphone, un bouton ouvre la galerie ou l'appareil photo. Les photos lourdes sont réduites avant l'envoi (2000 px maximum).
+- **Exposition** (`/exposition`) : galerie des burgers de la semaine passés, avec agrandissement, flèches, clavier, balayage sur mobile et partage. Les photos s'y ajoutent depuis *Administration → Exposition* (plusieurs à la fois).
+- **Détourage des burgers** : il se fait sur le serveur avec **Cloudflare Images** (liaison `IMAGES` dans `wrangler*.jsonc`, option `segment: foreground`). C'est gratuit jusqu'à 5 000 transformations par mois, et le site s'arrête à 150 détourages par jour. Si le détourage échoue, la photo entière est gardée et l'éditeur explique comment la nettoyer à la gomme. Une photo déjà détourée (PNG transparent) est reprise telle quelle. L'image finale est recadrée au plus près du burger et enregistrée en WebP. En local, `CUTOUT_MOCK=1` dans `.dev.vars` renvoie la photo sans détourage.
+- **Photos par glisser-déposer** : connecté en administrateur, le bouton « Modifier les photos » du site permet de déposer une image directement sur un produit de la carte, une photo du resto ou de l'exposition. Sur téléphone, un bouton ouvre la galerie ou l'appareil photo. Les photos lourdes sont réduites avant l'envoi (2000 px maximum). Les burgers de la planche se gèrent, eux, dans *La planche des burgers* (lien « Modifier la planche » sur l'accueil).
 
 Données reprises du site d'origine le 25/11/2026 : textes, carte complète (42 produits avec prix et descriptions) et logos. **Aucune photo de l'ancien site n'est conservée** : les photos viennent des publications Facebook du restaurant (reprises de la fiche publique de l'Office de tourisme de Fouesnant). Les autres photos Instagram et Facebook se déposent depuis l'administration : l'accès automatique à ces réseaux n'est pas possible. **Non récupérables depuis l'extérieur** : comptes clients, historique, compte administrateur. Les clients recréent leur compte. Le compte admin se crée avec `npm run admin:remote`.
 
@@ -99,7 +106,7 @@ Content-Type: application/json
 | `src/worker.js` | API : comptes, sessions, créneaux, commandes, réservations, services, fermetures, caisse, administration, photos |
 | `migrations/` | Schéma de la base et données de départ |
 | `scripts/create-admin.mjs` | Création du compte administrateur (le mot de passe n'est jamais stocké en clair) |
-| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (176 contrôles), **uniquement en local** |
+| `scripts/smoke-test.mjs` | Recette de bout en bout de l'API (196 contrôles), **uniquement en local** |
 
 Sécurité :
 - **Mots de passe et sessions** :
@@ -125,7 +132,7 @@ Sécurité :
 npm install
 npm run db:migrate:local
 npm run admin:local          # crée un compte admin local (e-mail + mot de passe demandés)
-echo "CAISSE_API_TOKEN=un-jeton-local" > .dev.vars
+printf "CAISSE_API_TOKEN=un-jeton-local\nCUTOUT_MOCK=1\n" > .dev.vars
 npm run dev                  # http://127.0.0.1:8787
 ADMIN_EMAIL=… ADMIN_PASSWORD=… CAISSE_TOKEN=un-jeton-local npm test   # recette, dans un second terminal
 ```
@@ -154,7 +161,7 @@ Une fois le site en ligne et vérifié, le site ChatGPT Sites peut être arrêt�
 
 **En production : Cloudflare + Turso** — https://leptitresto29.nymarz.workers.dev (`wrangler.turso.jsonc`, `src/platform/cloudflare-turso.js`, offre gratuite Workers). Mise en ligne : `npm run deploy:cloudflare` (les fichiers de `public/` sont embarqués dans le Worker par `scripts/build-static.mjs`, avec les en-têtes de `public/_headers`). Détails : le Worker sert le site et l'API, avec la **même base Turso** que la version Netlify (aucune donnée à recopier) et les photos dans Cloudflare KV ; une photo pas encore copiée est reprise automatiquement depuis l'ancien site (`MEDIA_FALLBACK_ORIGIN`). Déploiement : `npx wrangler kv namespace create MEDIA -c wrangler.turso.jsonc` (identifiant à reporter dans le fichier), `npx wrangler secret put TURSO_AUTH_TOKEN -c wrangler.turso.jsonc`, puis `npx wrangler deploy -c wrangler.turso.jsonc`. À noter : la vérification d'un mot de passe (PBKDF2, 100 000 itérations) prend environ 17 ms de calcul, au-delà des 10 ms par requête de l'offre gratuite Workers ; l'offre Workers Paid n'a pas cette limite.
 
-La même API tourne aussi sur Netlify : `netlify/functions/api.mjs` branche `src/worker.js` sur une base **Turso** (libSQL, même SQL que D1) et sur **Netlify Blobs** pour les photos (`src/platform/`). La recette complète (176 contrôles) passe sur cette variante.
+La même API tourne aussi sur Netlify : `netlify/functions/api.mjs` branche `src/worker.js` sur une base **Turso** (libSQL, même SQL que D1) et sur **Netlify Blobs** pour les photos (`src/platform/`). La recette complète (196 contrôles) passe sur cette variante.
 
 1. Créer une base Turso et une clé d'accès (`turso db create leptitresto29`, `turso db tokens create leptitresto29`).
 2. Appliquer les migrations puis créer le compte admin :

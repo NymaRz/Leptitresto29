@@ -260,6 +260,73 @@ form.set('image', new Blob([new TextEncoder().encode('<script>alert(1)</script>'
 r = await admin('/api/admin/carousel', { method: 'POST', body: form });
 check('faux fichier image → 400', r.status === 400);
 
+// Planche des burgers : détourage, galerie, 6 burgers posés au plus
+r = await guest('/api/admin/burgers');
+check('galerie réservée à l\'admin', r.status === 401 || r.status === 403);
+const plancheBefore = (await guest('/api/content')).data.planche;
+check('planche publique', Array.isArray(plancheBefore));
+form = new FormData();
+form.set('image', new Blob([PNG], { type: 'image/png' }), 'photo.png');
+r = await admin('/api/admin/burgers/cutout', { method: 'POST', body: form });
+check('détourage (simulé en local)', r.status === 200 && r.headers.get('content-type') === 'image/png' && r.headers.get('cache-control') === 'no-store', `HTTP ${r.status}`);
+form = new FormData();
+form.set('image', new Blob([new TextEncoder().encode('pas une image')], { type: 'image/jpeg' }), 'x.jpg');
+r = await admin('/api/admin/burgers/cutout', { method: 'POST', body: form });
+check('détourage d\'un faux fichier → 400', r.status === 400);
+const cutoutForm = (name, extra = {}) => {
+  const f = new FormData();
+  f.set('image', new Blob([PNG], { type: 'image/png' }), 'burger.png');
+  f.set('name', name);
+  f.set('width', '1000'); f.set('height', '800');
+  for (const [k, v] of Object.entries(extra)) f.set(k, v);
+  return f;
+};
+const madeBurgers = [];
+for (let i = 1; i <= 7; i++) {
+  r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm(`Recette ${i}`, { onBoard: 'true', tags: JSON.stringify(['Cheddar', 'Pickles']), priceCents: '1150', description: 'Burger de recette' }) });
+  if (r.status === 201) madeBurgers.push(r.data.burger);
+  else if (i + plancheBefore.length <= 6) check(`burger ${i} posé`, false, `HTTP ${r.status} ${r.data?.error || ''}`);
+}
+const posed = madeBurgers.filter((b) => b.position);
+check('6 burgers au plus sur la planche', posed.length + plancheBefore.length === 6 || (plancheBefore.length >= 6 && posed.length === 0), `${posed.length} + ${plancheBefore.length}`);
+r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm('Recette galerie', { tags: 'Bacon, Oignons' }) });
+check('burger gardé en galerie', r.status === 201 && r.data.burger.position === null && r.data.burger.tags.join('|') === 'Bacon|Oignons' && r.data.burger.image.startsWith('/media/'));
+const galleryOnly = r.data.burger;
+r = await admin('/api/admin/burgers', { method: 'POST', body: cutoutForm('Lien', { description: 'https://exemple.com' }) });
+check('lien refusé dans un burger', r.status === 400);
+form = cutoutForm('JPEG');
+form.set('image', new Blob([PNG], { type: 'image/jpeg' }), 'x.jpg');
+r = await admin('/api/admin/burgers', { method: 'POST', body: form });
+check('image détourée en JPEG refusée', r.status === 400);
+r = await guest(galleryOnly.image);
+check('image détourée servie', r.status === 200 && r.headers.get('content-type') === 'image/png');
+r = await admin('/api/admin/burgers');
+check('galerie complète', r.status === 200 && r.data.maxBoard === 6 && r.data.burgers.some((b) => b.id === galleryOnly.id));
+const board = r.data.burgers.filter((b) => b.position).sort((a, b) => a.position - b.position);
+r = await admin('/api/admin/planche', { method: 'PUT', body: { ids: [galleryOnly.id, ...board.map((b) => b.id)] } });
+check('7 burgers sur la planche → 400', r.status === 400);
+r = await admin('/api/admin/planche', { method: 'PUT', body: { ids: [galleryOnly.id, galleryOnly.id] } });
+check('burger posé deux fois → 400', r.status === 400);
+const newOrder = [galleryOnly.id, ...board.slice(0, 5).map((b) => b.id).reverse()];
+r = await admin('/api/admin/planche', { method: 'PUT', body: { ids: newOrder } });
+check('planche réordonnée', r.status === 200 && r.data.planche.map((b) => b.id).join() === newOrder.join());
+r = await guest('/api/content');
+check('planche publiée dans l\'ordre', r.data.planche.map((b) => b.id).join() === newOrder.join() && r.data.planche[0].tags.length === 2);
+r = await admin(`/api/admin/burgers/${galleryOnly.id}`, { method: 'PATCH', body: { name: 'Le Renommé', priceCents: null, tags: ['Un', 'Deux', 'Trois', 'Quatre'] } });
+check('burger modifié', r.status === 200 && r.data.burger.name === 'Le Renommé' && r.data.burger.priceCents === null && r.data.burger.tags.length === 3);
+r = await admin(`/api/admin/burgers/${galleryOnly.id}`, { method: 'PATCH', body: { productId: 'introuvable' } });
+check('produit inconnu → 400', r.status === 400);
+r = await admin(`/api/admin/burgers/${galleryOnly.id}`, { method: 'DELETE' });
+check('burger supprimé de la galerie', r.status === 200);
+r = await guest('/api/content');
+check('planche renumérotée après suppression', r.data.planche.length === 5 && r.data.planche.every((b, i) => b.position === i + 1));
+r = await guest(galleryOnly.image);
+check('image du burger effacée', r.status === 404);
+for (const b of madeBurgers) await admin(`/api/admin/burgers/${b.id}`, { method: 'DELETE' });
+await admin('/api/admin/planche', { method: 'PUT', body: { ids: plancheBefore.map((b) => b.id) } });
+r = await guest('/api/content');
+check('planche d\'origine rétablie', r.data.planche.map((b) => b.id).join() === plancheBefore.map((b) => b.id).join());
+
 // Interrupteur click & collect
 r = await admin('/api/admin/services', { method: 'PATCH', body: { clickCollectEnabled: false, clickCollectMessage: 'Pause hivernale' } });
 check('click & collect désactivé', r.status === 200);

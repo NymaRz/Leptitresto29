@@ -22,6 +22,8 @@
   "kv_namespaces": [
     { "binding": "MEDIA", "id": "00000000000000000000000000000000" }
   ],
+  // Détourage automatique des burgers (Cloudflare Images, segment « foreground »).
+  "images": { "binding": "IMAGES" },
   // Synchronisation Chift (caisse L'Addition) toutes les 5 minutes, active seulement pendant les services.
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true }

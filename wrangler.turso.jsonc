@@ -19,6 +19,8 @@
     // Pendant la bascule : une photo pas encore copiée est reprise depuis l'ancien site.
     "MEDIA_FALLBACK_ORIGIN": "https://leptitresto29.netlify.app"
   },
+  // Détourage automatique des burgers (Cloudflare Images, segment « foreground »).
+  "images": { "binding": "IMAGES" },
   // Synchronisation Chift (caisse L'Addition) toutes les 5 minutes, active seulement pendant les services.
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true }

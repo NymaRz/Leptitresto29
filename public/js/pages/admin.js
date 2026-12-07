@@ -4,6 +4,7 @@ import { $, $$, esc, money, parisNow, addDays, weekdayOf, DAY_SHORT, dateLong, d
 import { api } from '../api.js';
 import { state, loadPublic } from '../store.js';
 import { shrinkImage } from '../photo-edit.js';
+import { newBurger, editBurgerInfo } from '../planche-editor.js';
 
 const SECTIONS = [
   { group: 'Au quotidien', items: [
@@ -13,7 +14,8 @@ const SECTIONS = [
   ] },
   { group: 'Le site', items: [
     { id: 'carte', label: 'La carte', icon: 'burger' },
-    { id: 'carrousel', label: 'Burger de la semaine', icon: 'image' },
+    { id: 'planche', label: 'La planche des burgers', icon: 'image' },
+    { id: 'carrousel', label: 'Ancien carrousel', icon: 'image', hidden: true },
     { id: 'exposition', label: 'Exposition', icon: 'star' },
     { id: 'contenu', label: 'Textes du site', icon: 'text' },
   ] },
@@ -28,7 +30,8 @@ const ALL_SECTIONS = SECTIONS.flatMap((g) => g.items);
 const CATEGORY_LABELS = { BURGER: 'Burgers, plats & formules', ACCOMPAGNEMENT: 'Accompagnements & p’tits plus', BOISSON: 'Boissons', DESSERT: 'Desserts' };
 const BLOCK_LABELS = { all: 'Tables et à emporter', reservation: 'Tables seulement', pickup: 'À emporter seulement' };
 
-const data = { section: '', addingProduct: false, period: 'day', date: parisNow().date, overview: null, kitchen: null, products: [], blocks: [], caisse: null, editing: null, exhibits: [], chift: null, chiftLocations: [] };
+const MAX_BOARD = 6;
+const data = { burgers: [], section: '', addingProduct: false, period: 'day', date: parisNow().date, overview: null, kitchen: null, products: [], blocks: [], caisse: null, editing: null, exhibits: [], chift: null, chiftLocations: [] };
 
 // ---------- Alertes de la cuisine (son et notification) ----------
 
@@ -68,7 +71,8 @@ export async function load(path) {
   if (!ALL_SECTIONS.some((s) => s.id === data.section)) data.section = '';
   if (!isAdmin()) return;
   const tasks = [api(`/api/admin/overview?period=${data.period}&date=${data.date}`).then((r) => { data.overview = r; })];
-  if (data.section === 'carte' || data.section === 'cuisine') tasks.push(api('/api/admin/products').then((r) => { data.products = r.products; }));
+  if (data.section === 'planche') tasks.push(api('/api/admin/burgers').then((r) => { data.burgers = r.burgers; }));
+  if (data.section === 'carte' || data.section === 'cuisine' || data.section === 'planche') tasks.push(api('/api/admin/products').then((r) => { data.products = r.products; }));
   if (data.section === 'cuisine') tasks.push(api(`/api/admin/overview?period=day&date=${parisNow().date}`).then((r) => { data.kitchen = r; }));
   if (data.section === 'creneaux') tasks.push(api('/api/admin/blocks').then((r) => { data.blocks = r.blocks; }));
   if (data.section === 'caisse' || data.section === 'liaison') tasks.push(api('/api/admin/caisse').then((r) => { data.caisse = r; }), api('/api/admin/chift').then((r) => { data.chift = r; }));
@@ -817,7 +821,71 @@ function contenu() {
     </form>`;
 }
 
-// ---------- Burger de la semaine ----------
+// ---------- La planche des burgers ----------
+
+const onBoard = () => data.burgers.filter((b) => b.position).sort((a, b) => a.position - b.position);
+const burgerPrice = (b) => {
+  const product = b.productId ? data.products.find((p) => p.id === b.productId) : null;
+  const cents = b.priceCents ?? product?.priceCents;
+  return cents != null ? money(cents) : '';
+};
+
+function boardSlot(b, i, count, firstEmpty) {
+  if (!b) {
+    return `<li class="bslot is-empty${firstEmpty ? ' is-next' : ''}"><button type="button" class="bslot__add" data-board-add>${icon('plus', 22)}<span>Poser un burger</span></button><span class="bslot__num">${i + 1}</span></li>`;
+  }
+  const meta = [burgerPrice(b), b.productId ? 'commande directe' : ''].filter(Boolean).join(' · ');
+  return `<li class="bslot">
+    <span class="bslot__num">${i + 1}</span>
+    <div class="bslot__img"><img src="${esc(safeImage(b.image))}" alt="" loading="lazy"></div>
+    <p class="bslot__name"><strong>${esc(b.name)}</strong>${meta ? `<small>${esc(meta)}</small>` : ''}</p>
+    <div class="bslot__actions">
+      <button type="button" class="icon-btn" data-board-move="-1" data-id="${b.id}" aria-label="Avancer ${esc(b.name)}" title="Avancer" ${i === 0 ? 'disabled' : ''}>${icon('left', 18)}</button>
+      <button type="button" class="icon-btn" data-board-move="1" data-id="${b.id}" aria-label="Reculer ${esc(b.name)}" title="Reculer" ${i === count - 1 ? 'disabled' : ''}>${icon('right', 18)}</button>
+      <button type="button" class="icon-btn" data-edit-burger="${b.id}" aria-label="Modifier ${esc(b.name)}" title="Modifier">${icon('edit', 18)}</button>
+      <button type="button" class="icon-btn" data-board-remove="${b.id}" aria-label="Retirer ${esc(b.name)} de la planche" title="Retirer de la planche">${icon('close', 18)}</button>
+    </div>
+  </li>`;
+}
+
+function galleryItem(b, full) {
+  return `<li class="bgal${b.position ? ' is-on' : ''}">
+    <div class="bgal__img"><img src="${esc(safeImage(b.image))}" alt="" loading="lazy">${b.position ? `<span class="bgal__badge">Sur la planche · n°${b.position}</span>` : ''}</div>
+    <p class="bgal__name"><strong>${esc(b.name)}</strong><small>${esc([burgerPrice(b), b.label].filter(Boolean).join(' · '))}</small></p>
+    <div class="bgal__actions">
+      ${b.position
+        ? `<button type="button" class="btn btn--sm btn--ghost" data-board-remove="${b.id}">Retirer de la planche</button>`
+        : `<button type="button" class="btn btn--sm btn--ink" data-board-place="${b.id}" ${full ? 'disabled title="La planche est pleine"' : ''}>${icon('plus', 16)}Poser sur la planche</button>`}
+      <button type="button" class="icon-btn" data-edit-burger="${b.id}" aria-label="Modifier ${esc(b.name)}" title="Modifier">${icon('edit', 18)}</button>
+      <button type="button" class="icon-btn icon-btn--danger" data-delete-burger="${b.id}" aria-label="Supprimer ${esc(b.name)}" title="Supprimer">${icon('trash', 18)}</button>
+    </div>
+  </li>`;
+}
+
+function planche() {
+  const board = onBoard();
+  const stored = data.burgers.filter((b) => !b.position);
+  const full = board.length >= MAX_BOARD;
+  return `${head('Le site', 'La planche des burgers.', `Les burgers qui tournent sur la planche, en haut de l’accueil : ${MAX_BOARD} au plus. Chaque burger détouré reste rangé dans la galerie, prêt à revenir.`)}
+    <ol class="howto-steps"><li><b>1</b>« Nouveau burger » : une photo, le fond part tout seul</li><li><b>2</b>Un coup de gomme si besoin, puis son nom</li><li><b>3</b>Posez-le sur la planche ou gardez-le pour plus tard</li></ol>
+    <section class="card">
+      <header class="card__head card__head--row">
+        <div><h2>Sur la planche · ${board.length}/${MAX_BOARD}</h2><p>Le n°1 est celui qu’on voit en arrivant sur le site. Les flèches changent l’ordre.</p></div>
+        <a class="btn btn--sm btn--ghost" href="/" target="_blank" rel="noopener">${icon('external', 16)}Voir le site</a>
+      </header>
+      <ol class="board-slots">${Array.from({ length: MAX_BOARD }, (_, i) => boardSlot(board[i], i, board.length, i === board.length)).join('')}</ol>
+      ${board.length ? '' : '<p class="tiny">Planche vide : l’accueil affiche l’ancien carrousel en attendant.</p>'}
+    </section>
+    <section class="card">
+      <header class="card__head card__head--row">
+        <div><h2>La galerie · ${stored.length} burger${stored.length > 1 ? 's' : ''} rangé${stored.length > 1 ? 's' : ''}</h2><p>Vos burgers déjà détourés qui ne sont pas sur la planche : un clic pour les reposer.${full ? ' La planche est pleine : retirez-en un pour faire de la place.' : ''}</p></div>
+        <button type="button" class="btn btn--gold" data-new-burger>${icon('plus', 18)}Nouveau burger</button>
+      </header>
+      ${stored.length ? `<ul class="bgallery">${stored.map((b) => galleryItem(b, full)).join('')}</ul>` : `<p class="bgallery__empty">${data.burgers.length ? 'Aucun burger rangé : ceux que vous retirez de la planche arrivent ici.' : 'La galerie est vide : ajoutez votre premier burger avec « Nouveau burger ».'}</p>`}
+    </section>`;
+}
+
+// ---------- Burger de la semaine (ancien carrousel) ----------
 
 function carrousel() {
   const slides = state.slides;
@@ -889,7 +957,7 @@ function compte() {
 // ---------- Rendu ----------
 
 function sectionHtml() {
-  return { '': dashboard, cuisine, clients, creneaux, liaison, caisse, carte, contenu, carrousel, exposition, compte }[data.section]();
+  return { '': dashboard, cuisine, clients, creneaux, liaison, caisse, carte, contenu, planche, carrousel, exposition, compte }[data.section]();
 }
 
 function layout() {
@@ -905,7 +973,7 @@ function layout() {
     <div class="admin__scrim" data-admin-menu-close></div>
     <aside class="admin__side" id="admin-side">
       <a class="brand brand--light" href="/admin"><img src="/brand/logo-rond.webp" alt="" width="40" height="40"><span class="brand__name">${esc(state.content?.restaurantName || 'Le P’tit Resto 29')}<small>Administration</small></span></a>
-      <nav class="admin__nav" aria-label="Administration">${SECTIONS.map((g) => `<p class="admin__group">${esc(g.group)}</p>${g.items.map(link).join('')}`).join('')}</nav>
+      <nav class="admin__nav" aria-label="Administration">${SECTIONS.map((g) => `<p class="admin__group">${esc(g.group)}</p>${g.items.filter((x) => !x.hidden).map(link).join('')}`).join('')}</nav>
       <div class="admin__foot"><a href="/">${icon('external')}<span>Voir le site</span></a><button type="button" data-action="logout">${icon('logout')}<span>Déconnexion</span></button></div>
     </aside>
     <main class="admin__main" id="admin-main">${sectionHtml()}</main>
@@ -1013,6 +1081,33 @@ export function mount(root) {
     } catch { /* nouvel essai au prochain passage */ }
   }, 30000);
 
+  // Case vide de la planche : un burger de la galerie, ou un nouveau.
+  function chooseForBoard() {
+    const free = data.burgers.filter((b) => !b.position);
+    if (!free.length) { newBurger({ products: data.products, boardCount: onBoard().length, onSaved: refresh }); return; }
+    const dialog = document.createElement('dialog');
+    dialog.className = 'dialog bchoose';
+    dialog.innerHTML = `<div class="dialog__body">
+      <h2>Poser un burger</h2>
+      <p>Choisissez un burger déjà détouré, ou ajoutez-en un nouveau.</p>
+      <ul class="bchoose__list">${free.map((b) => `<li><button type="button" data-choose="${b.id}"><img src="${esc(safeImage(b.image))}" alt="" loading="lazy"><span>${esc(b.name)}</span></button></li>`).join('')}</ul>
+      <div class="dialog__actions"><button type="button" class="btn btn--ghost" data-close>Annuler</button><button type="button" class="btn btn--gold" data-new>${icon('plus', 18)}Nouveau burger</button></div>
+    </div>`;
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.addEventListener('click', async (e) => {
+      if (e.target === dialog || e.target.closest('[data-close]')) return dialog.close();
+      if (e.target.closest('[data-new]')) { dialog.close(); newBurger({ products: data.products, boardCount: onBoard().length, onSaved: refresh }); return; }
+      const pick = e.target.closest('[data-choose]');
+      if (pick) {
+        const b = data.burgers.find((x) => x.id === pick.dataset.choose);
+        dialog.close();
+        await run(null, () => api('/api/admin/planche', { method: 'PUT', body: { ids: [...onBoard().map((x) => x.id), pick.dataset.choose] } }), `${b?.name || 'Le burger'} est posé sur la planche.`);
+      }
+    });
+    dialog.showModal();
+  }
+
   async function refresh() {
     await load(location.pathname);
     if (data.overview) knownIds = idsOf(data.overview);
@@ -1036,6 +1131,42 @@ export function mount(root) {
     const t = event.target;
     if (t.closest('[data-admin-menu]')) return setMenu(!root.querySelector('.admin')?.classList.contains('is-menu-open'));
     if (t.closest('[data-admin-menu-close]') || t.closest('.admin__nav a, .admin__foot a, .admin__side .brand')) setMenu(false);
+    // Planche des burgers
+    const savePlanche = (button, ids, message) => run(button, () => api('/api/admin/planche', { method: 'PUT', body: { ids } }), message);
+    if (t.closest('[data-new-burger]')) { newBurger({ products: data.products, boardCount: onBoard().length, onSaved: refresh }); return; }
+    if (t.closest('[data-board-add]')) { chooseForBoard(); return; }
+    const place = t.closest('[data-board-place]');
+    if (place) {
+      const b = data.burgers.find((x) => x.id === place.dataset.boardPlace);
+      return savePlanche(place, [...onBoard().map((x) => x.id), place.dataset.boardPlace], `${b?.name || 'Le burger'} est posé sur la planche.`);
+    }
+    const unplace = t.closest('[data-board-remove]');
+    if (unplace) {
+      const b = data.burgers.find((x) => x.id === unplace.dataset.boardRemove);
+      return savePlanche(unplace, onBoard().map((x) => x.id).filter((id) => id !== unplace.dataset.boardRemove), `${b?.name || 'Le burger'} est retiré de la planche (il reste dans la galerie).`);
+    }
+    const shift = t.closest('[data-board-move]');
+    if (shift) {
+      const ids = onBoard().map((x) => x.id);
+      const i = ids.indexOf(shift.dataset.id);
+      const j = i + Number(shift.dataset.boardMove);
+      if (i < 0 || j < 0 || j >= ids.length) return;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      return savePlanche(shift, ids);
+    }
+    const editB = t.closest('[data-edit-burger]');
+    if (editB) {
+      const b = data.burgers.find((x) => x.id === editB.dataset.editBurger);
+      if (b) editBurgerInfo(b, { products: data.products, onSaved: refresh });
+      return;
+    }
+    const delB = t.closest('[data-delete-burger]');
+    if (delB) {
+      const b = data.burgers.find((x) => x.id === delB.dataset.deleteBurger);
+      if (!(await ask({ title: `Supprimer « ${b?.name} » ?`, message: b?.position ? 'Il quitte la planche et la galerie. Pour le garder, utilisez plutôt « Retirer de la planche ».' : 'Il disparaît de la galerie, avec sa photo détourée.', confirmLabel: 'Supprimer', danger: true }))) return;
+      return run(delB, () => api(`/api/admin/burgers/${delB.dataset.deleteBurger}`, { method: 'DELETE' }), 'Burger supprimé.');
+    }
+
     if (t.closest('[data-add-product]')) {
       data.addingProduct = true;
       data.editing = null;
