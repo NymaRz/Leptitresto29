@@ -1,9 +1,8 @@
 // La planche des burgers : le haut de l'accueil.
-// Une planche à découper ronde (photo d'une vraie planche en chêne huilé) tourne sur elle-même. Les burgers
-// détourés y restent tous posés (6 au plus) : celui de devant (en haut sur un écran en hauteur) est mis en avant,
-// les autres attendent sur la planche, plus petits et un peu dans l'ombre. Glisser, flèches, boutons ou clic sur
-// un burger : la planche tourne. Le suivant arrive toujours de la droite ; le sens de rotation qui l'amène
-// dépend de la place du burger mis en avant (--spin dans la feuille de style).
+// Une planche à découper ronde (photo d'une vraie planche en chêne huilé), vue de biais, tourne sur elle-même.
+// Les burgers détourés y restent tous debout (6 au plus) : celui de devant est mis en avant, en grand ; les autres
+// attendent derrière, plus petits et un peu dans l'ombre, sans jamais se toucher. Glisser, flèches, boutons ou
+// clic sur un burger : la planche tourne dans le sens horaire, le suivant arrive de la droite.
 // Les burgers sont choisis et détourés dans l'administration (onglet « La planche »).
 
 import { esc, icon, safeImage } from './util.js';
@@ -54,8 +53,26 @@ export function isPastWeekly(b, list) {
 }
 const labelOf = (b, list) => (isPastWeekly(b, list) ? 'Ancien burger de la semaine' : b.label || 'Burger de la semaine');
 
-// Largeur des burgers selon leur nombre : ils ne se chevauchent jamais, même à six.
-const sizeFactor = (n) => (n >= 6 ? 0.86 : n === 5 ? 0.93 : 1);
+// Disposition selon le nombre de burgers, en largeurs du burger mis en avant (W) : rayon de l'anneau où ils sont
+// posés, rayon de la planche, largeur de l'ensemble, hauteur au-dessus et au-dessous du centre (planche comprise),
+// et jusqu'au pied du burger de devant (sur téléphone, le bord de la planche passe sous les flèches). La hauteur
+// au-dessus tient compte du burger qui passe au fond pendant la rotation : il ne touche jamais le texte. Valeurs tirées d'une
+// simulation sur les silhouettes réelles (vue de biais 0,62 ; voisins 0,62, plus loin 0,5, au fond 0,44) : au
+// repos, deux burgers restent toujours écartés d'au moins 5 % de W ; en tournant, ils ne se croisent pas.
+const LAYOUT = {
+  1: { r: 0, rb: 0.66, span: 1.32, top: 0.78, bottom: 0.47, front: 0.05 },
+  2: { r: 0.7, rb: 0.96, span: 1.92, top: 0.93, bottom: 0.65, front: 0.49 },
+  3: { r: 0.74, rb: 1, span: 2, top: 0.95, bottom: 0.68, front: 0.51 },
+  4: { r: 0.8, rb: 1.06, span: 2.2, top: 0.9, bottom: 0.72, front: 0.55 },
+  5: { r: 0.86, rb: 1.12, span: 2.24, top: 0.93, bottom: 0.75, front: 0.58 },
+  6: { r: 0.92, rb: 1.18, span: 2.36, top: 0.93, bottom: 0.79, front: 0.62 },
+};
+// Place d'un burger par rapport à celui mis en avant : devant, voisin, plus loin, au fond (sans classe).
+const depthClass = (rel, n) => [' is-active', ' is-near', ' is-far'][Math.min(rel, n - rel)] || '';
+const layoutStyle = (n) => {
+  const l = LAYOUT[Math.min(MAX_BOARD, Math.max(1, n))];
+  return `--r:${l.r};--rb:${l.rb};--span:${l.span};--top:${l.top};--bottom:${l.bottom};--front:${l.front}`;
+};
 
 function titleHtml(b) {
   const { pre, main } = splitName(b.name);
@@ -76,7 +93,7 @@ export function plancheHtml(burgers, { actions, admin = false, heading = '' }) {
   const step = 360 / Math.max(1, n);
   const b0 = list[0];
   const intro = !introPlayed && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  return `<section class="planche${intro ? ' is-intro' : ''}${n > 1 ? ' is-multi' : ''}" id="top" data-planche aria-roledescription="carrousel" aria-label="Nos burgers du moment" style="--k:${sizeFactor(n)}">
+  return `<section class="planche${intro ? ' is-intro' : ''}${n > 1 ? ' is-multi' : ''}" id="top" data-planche aria-roledescription="carrousel" aria-label="Nos burgers du moment" style="${layoutStyle(n)}">
     ${heading ? `<h1 class="sr-only">${esc(heading)}</h1>` : ''}
     <div class="planche__bokeh" aria-hidden="true">${BOKEH.map(([x, y, s, c, o, d]) => `<span data-depth="${d}" style="--x:${x}%;--y:${y}%;--s:${s}vmin;--c:${c};--o:${o}"></span>`).join('')}</div>
     <div class="planche__copy" data-copy aria-live="polite">
@@ -87,18 +104,18 @@ export function plancheHtml(burgers, { actions, admin = false, heading = '' }) {
       <div class="planche__actions" data-part="actions">${actions(b0)}</div>
     </div>
     <div class="planche__stage">
-      <div class="planche__wheel" aria-hidden="true">
+      <div class="planche__wheel" aria-hidden="true"><div class="planche__disc">
         <div class="planche__base"></div>
-        <div class="planche__wood" data-rotor><img src="/photos/planche.webp" srcset="/photos/planche-800.webp 800w, /photos/planche.webp 1400w" sizes="(max-aspect-ratio: 4/5) 124vw, min(50vw, 940px)" width="1400" height="1400" alt="" draggable="false" fetchpriority="high" decoding="async"></div>
+        <div class="planche__wood" data-rotor><img src="/photos/planche.webp" srcset="/photos/planche-800.webp 800w, /photos/planche.webp 1400w" sizes="(max-aspect-ratio: 4/5) 110vw, min(60vw, 1200px)" width="1400" height="1400" alt="" draggable="false" fetchpriority="high" decoding="async"></div>
         <div class="planche__light"></div>
         <div class="planche__slots" data-rotor>
           ${list.map((b, i) => `<div class="planche__slot" style="--i:${i};--step:${step}deg">
-            <div class="pburger${i === 0 ? ' is-active' : ' is-near'}" data-burger="${i}" style="--tilt:${TILTS[i % TILTS.length]}deg">
+            <div class="pburger${depthClass(i, n)}" data-burger="${i}" style="--tilt:${TILTS[i % TILTS.length]}deg">
               <div class="pburger__inner"><img class="pburger__photo" src="${esc(safeImage(b.image))}" alt="" draggable="false" decoding="async"${i === 0 ? ' fetchpriority="high"' : ''}></div>
             </div>
           </div>`).join('')}
         </div>
-      </div>
+      </div></div>
       ${n > 1 ? `<div class="planche__controls" data-controls>
         <button type="button" class="planche__nav planche__nav--prev" data-planche-nav="-1" aria-label="Burger précédent">${icon('left', 18)}</button>
         <p class="planche__counter" aria-hidden="true"><span class="planche__now" data-planche-count><span class="roll">01</span></span><span class="planche__total">&nbsp;/&nbsp;${String(n).padStart(2, '0')}</span></p>
@@ -187,9 +204,6 @@ export function mountPlanche(section, { burgers, actions }) {
   const reduceQuery = matchMedia('(prefers-reduced-motion: reduce)');
   let reduced = reduceQuery.matches;
   const st = { index: 0, rotation: 0, busy: false, drag: null, timer: 0, swap: 0, stopped: false, visible: true, hover: false, alive: true };
-  // 1 : la planche tourne dans le sens horaire pour amener le suivant (burger mis en avant en bas), -1 : l'inverse.
-  const readSpin = () => (getComputedStyle(section).getPropertyValue('--spin').trim() === '-1' ? -1 : 1);
-  let spin = readSpin();
   const ac = new AbortController();
   const on = (target, type, fn, opts = {}) => target.addEventListener(type, fn, { ...opts, signal: ac.signal });
   const $ = (sel) => section.querySelector(sel);
@@ -212,10 +226,8 @@ export function mountPlanche(section, { burgers, actions }) {
   }
   function applyStates() {
     els.forEach((el, i) => {
-      const rel = mod(i - st.index, N);
-      el.classList.toggle('is-active', rel === 0);
-      el.classList.toggle('is-near', rel === 1 || rel === N - 1);
-      el.classList.toggle('is-far', rel > 1 && rel < N - 1);
+      const depth = depthClass(mod(i - st.index, N), N).trim();
+      for (const c of ['is-active', 'is-near', 'is-far']) el.classList.toggle(c, c === depth);
     });
   }
   function afterTransition(el, ms) {
@@ -322,7 +334,7 @@ export function mountPlanche(section, { burgers, actions }) {
     const steps = dir > 0 ? mod(target - st.index, N) : mod(st.index - target, N);
     endHint();
     st.busy = true;
-    st.rotation += spin * dir * steps * STEP; // le suivant arrive de la droite
+    st.rotation += dir * steps * STEP; // sens horaire : le suivant arrive de la droite
     st.index = target;
     const ms = reduced ? 1 : options.duration || DURATION * (steps > 1 ? 1.25 : 1);
     setDuration(ms);
@@ -396,7 +408,7 @@ export function mountPlanche(section, { burgers, actions }) {
     const later = (ms, fn) => hint.timers.push(setTimeout(fn, ms));
     // La planche suit la main : elle s'amorce de quelques degrés, puis revient en place.
     for (const t0 of [420, 1920]) {
-      later(t0, () => { if (!st.busy && !st.drag) { setDuration(560); applyRotation(st.rotation + spin * 7); } });
+      later(t0, () => { if (!st.busy && !st.drag) { setDuration(560); applyRotation(st.rotation + 7); } });
       later(t0 + 640, () => { if (!st.busy && !st.drag) { setDuration(700); applyRotation(st.rotation); } });
     }
     later(3500, endHint);
@@ -463,7 +475,7 @@ export function mountPlanche(section, { burgers, actions }) {
     const now = performance.now();
     d.samples.push({ x: e.clientX, t: now });
     while (d.samples.length > 2 && now - d.samples[0].t > 100) d.samples.shift();
-    applyRotation(st.rotation - spin * d.dx * DRAG_DEG_PER_PX);
+    applyRotation(st.rotation - d.dx * DRAG_DEG_PER_PX);
   });
   const release = (e) => {
     const d = st.drag;
@@ -474,7 +486,7 @@ export function mountPlanche(section, { burgers, actions }) {
       if (hit) userGo(Number(hit.dataset.burger));
       return;
     }
-    const live = st.rotation - spin * d.dx * DRAG_DEG_PER_PX;
+    const live = st.rotation - d.dx * DRAG_DEG_PER_PX;
     section.classList.remove('is-dragging');
     void section.offsetWidth;
     const first = d.samples[0];
@@ -483,7 +495,7 @@ export function mountPlanche(section, { burgers, actions }) {
     const flick = Math.abs(v) > FLICK_VELOCITY && Math.sign(v) === Math.sign(d.dx);
     if (e.type === 'pointerup' && (Math.abs(d.dx) > DRAG_THRESHOLD || flick)) {
       const dir = -Math.sign(d.dx); // glisser vers la gauche = burger suivant
-      const remaining = Math.abs(st.rotation + spin * dir * STEP - live) / STEP;
+      const remaining = Math.abs(st.rotation + dir * STEP - live) / STEP;
       goTo(st.index + dir, dir, { duration: DURATION * clamp(remaining, 0.45, 1.15) });
     } else {
       st.busy = true;
@@ -532,20 +544,8 @@ export function mountPlanche(section, { burgers, actions }) {
   }, { threshold: [0, 0.35, 0.6] });
   io.observe(section);
   let resizeTimer = 0;
-  // Écran tourné (tablette) : le burger mis en avant change de place, la planche se retourne sans animation.
-  function checkSpin() {
-    const next = readSpin();
-    if (next === spin) return;
-    spin = next;
-    st.rotation = -st.rotation;
-    if (st.drag) return; // le glisser en cours reprend la nouvelle valeur au prochain mouvement
-    setDuration(1);
-    applyRotation(st.rotation);
-    requestAnimationFrame(() => requestAnimationFrame(() => setDuration(DURATION)));
-  }
   let copyWidth = 0;
   const ro = new ResizeObserver(() => {
-    checkSpin();
     if (section.offsetWidth !== copyWidth) { copyWidth = section.offsetWidth; reserveCopy(); }
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => bakeAll(), 250);
@@ -572,7 +572,7 @@ export function mountPlanche(section, { burgers, actions }) {
     introPlayed = true;
     st.busy = true;
     setDuration(1);
-    applyRotation(-spin * 25);
+    applyRotation(-25);
     void section.offsetWidth;
     section.classList.remove('is-intro');
     copyParts.forEach((el) => { el.style.opacity = '0'; });

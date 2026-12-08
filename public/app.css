@@ -349,23 +349,25 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 .live.is-soon .live__dot::after { border-color: var(--gold); }
 
 /* ---------- 11 bis. Accueil : la planche des burgers ---------- */
-/* Planche ronde en chêne (photo) qui tourne, burgers détourés posés dessus (6 au plus), texte du burger à gauche.
-   Sur ordinateur, la planche est entière à droite : le burger mis en avant est devant (en bas), les autres derrière,
-   plus petits. Les tailles suivent la scène (unités cqw/cqh) : planche et burgers restent dans les mêmes proportions. */
+/* Planche ronde en chêne (photo) vue de biais, qui tourne ; burgers détourés debout dessus (6 au plus), texte à gauche.
+   Le burger mis en avant est devant, en grand ; les autres attendent derrière, plus petits et dans l'ombre.
+   Aucun burger n'en touche un autre : l'écart de l'anneau (--r) et les tailles (--sn, --sf, --sb) viennent d'une
+   simulation sur les vraies silhouettes, pour 2 à 6 burgers (planche.js, LAYOUT). Toutes les mesures sont en
+   « W », la largeur du burger mis en avant, calculée sur la place disponible (unités cqw/cqh de la scène). */
 .planche {
   --dur: 760ms;
   /* Démarre tout de suite, freine en douceur, sans pointe de vitesse (qui saccade sur les grands écrans). */
   --ease-turn: cubic-bezier(.25, .1, .25, 1);
-  --k: 1;
-  --active: 90deg;           /* place du burger mis en avant (sens horaire depuis la droite) : en bas */
-  --spin: 1;                 /* 1 : le suivant arrive de la droite quand la planche tourne dans le sens horaire */
-  --D: min(90cqh, 50cqw, 940px);
-  --wheel: var(--D);
-  --radius: calc(var(--D) * .25);
-  --burger-w: calc(var(--D) * .6 * var(--k));
-  --cx: calc(100cqw - var(--pad) - var(--D) / 2);
-  --cy: calc(50cqh - 10px);
+  --view: .62;               /* planche vue de biais : 1 = vue du dessus */
+  --sn: .62; --sf: .5; --sb: .44;   /* tailles des burgers voisins, plus loin, au fond */
+  --r: .86; --rb: 1.12; --span: 2.24; --top: .93; --bottom: .75; --front: .58;   /* 5 burgers ; remplacé selon le nombre */
   --pad: max(var(--gutter), min(calc((100vw - 1240px) / 2), 8vw));
+  --copy-w: min(540px, max(300px, 36vw));
+  /* Ordinateur : la planche occupe la place à droite du texte, centrée. */
+  --left: calc(var(--pad) + var(--copy-w) + 24px);
+  --W: min(calc((100cqw - var(--left) - var(--pad)) / var(--span)), calc((100cqh - 96px) / (var(--top) + var(--bottom))), 560px);
+  --cx: calc((var(--left) + 100cqw - var(--pad)) / 2);
+  --cy: calc((100cqh - 28px) / 2 + (var(--top) - var(--bottom)) / 2 * var(--W));
   position: relative; isolation: isolate; overflow: hidden;
   height: calc(100svh - var(--topbar) - 38px); min-height: 560px; max-height: 1100px;
   background:
@@ -382,8 +384,16 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 .planche__bokeh span { position: absolute; left: var(--x); top: var(--y); width: var(--s); height: var(--s); border-radius: 50%; background: radial-gradient(circle, rgba(var(--c), var(--o)) 0%, rgba(var(--c), calc(var(--o) * .45)) 38%, rgba(var(--c), 0) 70%); will-change: transform; }
 
 .planche__stage { position: absolute; inset: 0; container-type: size; }
-.planche__wheel { position: absolute; z-index: 1; left: calc(var(--cx) - var(--wheel) / 2); top: calc(var(--cy) - var(--wheel) / 2); width: var(--wheel); height: var(--wheel); pointer-events: none; transition: opacity .7s ease; }
-.planche__base { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 .35vmin .5vmin rgba(0, 0, 0, .7), 0 1.6vmin 3vmin rgba(0, 0, 0, .55), 0 6vmin 14vmin rgba(0, 0, 0, .6); }
+.planche__wheel { position: absolute; z-index: 1; left: calc(var(--cx) - var(--rb) * var(--W)); top: calc(var(--cy) - var(--rb) * var(--W)); width: calc(2 * var(--rb) * var(--W)); height: calc(2 * var(--rb) * var(--W)); pointer-events: none; transition: opacity .7s ease; }
+/* Tout le disque est aplati (vue de biais) ; chaque burger se redresse (scaleY inverse) et reste debout. */
+.planche__disc { position: absolute; inset: 0; transform: scaleY(var(--view)); }
+/* Épaisseur de la planche (chant visible devant) et ombre portée sur la table. */
+.planche__base {
+  position: absolute; inset: 0; border-radius: 50%;
+  transform: translateY(calc(var(--W) * .06 / var(--view)));
+  background: radial-gradient(farthest-side at 50% 40%, #5a3a22 0%, #3d2615 70%, #24160c 100%);
+  box-shadow: 0 calc(var(--W) * .04) calc(var(--W) * .05) rgba(0, 0, 0, .65), 0 calc(var(--W) * .14) calc(var(--W) * .3) rgba(0, 0, 0, .55);
+}
 .planche__wood, .planche__slots { position: absolute; inset: 0; border-radius: 50%; transform: rotate(0deg); transition: transform var(--dur) var(--ease-turn); will-change: transform; }
 .planche__wood img { width: 100%; height: 100%; max-width: none; border-radius: 50%; user-select: none; -webkit-user-drag: none; }
 /* Lumière de salle fixe : reflet doux en haut à gauche, chant qui accroche la lumière, côté opposé dans l'ombre. */
@@ -395,23 +405,26 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
     linear-gradient(135deg, rgba(255, 224, 180, .05), transparent 45%, rgba(0, 0, 0, .22));
   box-shadow: inset .22vmin .3vmin .25vmin rgba(255, 214, 160, .2), inset .6vmin .8vmin 1.4vmin rgba(255, 214, 150, .07), inset -.4vmin -.6vmin 1vmin rgba(0, 0, 0, .4);
 }
-/* Le burger suivant attend à droite (sens de lecture) : glisser vers la gauche l'amène. */
-.planche__slot { --a: calc(var(--active) - var(--spin) * var(--i) * var(--step)); position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: rotate(var(--a)) translateX(var(--radius)) rotate(calc(-1 * var(--a))); }
-.planche__slot:has(.is-active) { z-index: 2; }
-.planche__slot:has(.is-near) { z-index: 1; }
-/* Chaque burger se contre-tourne pour rester debout ; tous restent posés sur la planche. */
+/* Le burger mis en avant est devant (en bas) ; le suivant attend à droite : glisser vers la gauche l'amène. */
+.planche__slot { --a: calc(90deg - var(--i) * var(--step)); position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: rotate(var(--a)) translateX(calc(var(--r) * var(--W))) rotate(calc(-1 * var(--a))); }
+/* Le plus proche passe devant. */
+.planche__slot:has(.is-active) { z-index: 4; }
+.planche__slot:has(.is-near) { z-index: 3; }
+.planche__slot:has(.is-far) { z-index: 2; }
+/* Chaque burger est posé par sa base sur l'anneau, se contre-tourne et se redresse pour rester debout. */
 .pburger {
-  --scale: .8; --dim: 1;
-  position: absolute; left: calc(var(--burger-w) * -.5); top: calc(var(--burger-w) * -.4125);
-  width: var(--burger-w); aspect-ratio: 400 / 330;
-  transform: rotate(var(--counter, 0deg)) rotate(var(--tilt, 0deg)) scale(var(--scale));
+  --scale: var(--sb); --dim: 1;
+  position: absolute; left: calc(var(--W) * -.5); top: calc(var(--W) * -.825);
+  width: var(--W); aspect-ratio: 400 / 330;
+  transform-origin: 50% 100%;
+  transform: rotate(var(--counter, 0deg)) scaleY(calc(1 / var(--view))) rotate(var(--tilt, 0deg)) scale(var(--scale));
   transition: transform var(--dur) var(--ease-turn);
   will-change: transform;
   pointer-events: auto; cursor: pointer;
 }
 .pburger.is-active { --scale: 1; --dim: 0; cursor: inherit; }
-.pburger.is-near { --scale: .8; }
-.pburger.is-far { --scale: .66; }
+.pburger.is-near { --scale: var(--sn); }
+.pburger.is-far { --scale: var(--sf); }
 @media (hover: hover) { .pburger:not(.is-active):hover { --dim: .65; } }
 .pburger__inner { position: absolute; inset: 0; }
 .pburger__photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; }
@@ -421,7 +434,7 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 .pburger__img--dim { opacity: var(--dim); }
 .planche.is-dragging .planche__wood, .planche.is-dragging .planche__slots, .planche.is-dragging .pburger { transition: none !important; }
 
-.planche__copy { position: absolute; z-index: 4; left: var(--pad); top: 50%; width: min(600px, max(300px, calc(100vw - 80vmin - var(--pad)))); transform: translateY(-52%); pointer-events: none; }
+.planche__copy { position: absolute; z-index: 4; left: var(--pad); top: 50%; width: var(--copy-w); transform: translateY(-52%); pointer-events: none; }
 .planche__copy a, .planche__copy button { pointer-events: auto; }
 .planche__label { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; color: var(--gold); font-size: 12px; font-weight: 700; letter-spacing: .28em; text-transform: uppercase; }
 .planche__label::before { content: ""; width: 26px; height: 3px; border-radius: 3px; background: currentColor; }
@@ -479,15 +492,13 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
    Le tout remplit l'écran et tient au-dessus de la barre du bas, flèches comprises, même sur un petit téléphone. */
 @media (max-aspect-ratio: 4/5) {
   .planche {
-    --u: min(1.12cqw, calc((100cqh - 64px) / 56)); --active: 270deg; --spin: -1;
-    --wheel: calc(124 * var(--u)); --radius: calc(33 * var(--u)); --burger-w: calc(64 * var(--u) * var(--k));
-    --cx: 50cqw; --cy: calc(64 * var(--u));
+    /* La planche peut déborder un peu sur les côtés (6vw de chaque côté) ; flèches en bas, au centre. */
+    --W: min(calc((100cqw + 12vw) / var(--span)), calc((100cqh - 66px) / (var(--top) + var(--front))), 440px);
+    --cx: 50cqw; --cy: calc((100cqh - 62px) / 2 + (var(--top) - var(--front)) / 2 * var(--W));
     display: flex; flex-direction: column; height: calc(100svh - var(--topbar) - 34px); min-height: 0; max-height: 1180px;
   }
   .planche__copy { position: relative; left: auto; top: auto; width: auto; padding: clamp(20px, 4vw, 36px) var(--pad) 0; transform: none; }
   .planche__stage { position: relative; inset: auto; flex: 1 1 0; min-height: 0; }
-  .pburger.is-near { --scale: .82; }
-  .pburger.is-far { --scale: .74; }
   .planche__controls { left: 50%; bottom: 10px; translate: -50% 0; gap: 10px; }
   .planche__label { margin-bottom: 10px; }
   .planche__title { margin-bottom: 12px; }
@@ -508,7 +519,7 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
   .planche__hint { display: none; }
 }
 @media (max-width: 860px) and (min-aspect-ratio: 4/5) {
-  .planche { height: calc(100svh - var(--topbar) - 34px); min-height: 480px; --D: min(calc(90cqh - 70px), 50cqw, 940px); --cy: calc(50cqh - 42px); }
+  .planche { height: calc(100svh - var(--topbar) - 34px); min-height: 480px; --W: min(calc((100cqw - var(--left) - var(--pad)) / var(--span)), calc((100cqh - 160px) / (var(--top) + var(--bottom))), 560px); --cy: calc((100cqh - 90px) / 2 + (var(--top) - var(--bottom)) / 2 * var(--W)); }
   .planche__controls { bottom: calc(76px + env(safe-area-inset-bottom)); }
 }
 /* La barre du bas recouvre le bas de l'écran : la scène s'arrête au-dessus, la planche continue dessous. */
@@ -523,12 +534,23 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
   .planche__main { font-size: calc(clamp(40px, 12vw, 64px) * var(--fit, 1)); }
   .planche__desc { -webkit-line-clamp: 1; margin-bottom: 8px; }
   .planche__tags { display: none; }
+  /* « le p'tit » et le grand nom sur la même ligne quand ils tiennent. */
+  .planche__title > [aria-hidden] { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .3em; }
+  .planche__pre { margin: 0; }
+  .planche__main { font-size: calc(clamp(38px, 11vw, 56px) * var(--fit, 1)); }
+}
+/* Très petit écran (iPhone SE dans Safari) : la description cède sa place au burger. */
+@media (max-aspect-ratio: 4/5) and (max-height: 620px) {
+  .planche__desc { display: none; }
 }
 /* Navigateurs sans unités de conteneur (Safari 15) : mêmes proportions, calculées sur l'écran. */
 @supports not (width: 1cqh) {
-  .planche { --D: min(calc((100svh - 150px) * .9), 50vw, 940px); --cx: calc(100vw - var(--pad) - var(--D) / 2); --cy: calc(50svh - 85px); }
+  .planche {
+    --W: min(calc((100vw - var(--left) - var(--pad)) / var(--span)), calc((100svh - 250px) / (var(--top) + var(--bottom))), 560px);
+    --cx: calc((var(--left) + 100vw - var(--pad)) / 2); --cy: calc(50svh - 88px + (var(--top) - var(--bottom)) / 2 * var(--W));
+  }
   @media (max-aspect-ratio: 4/5) {
-    .planche { --u: min(1.12vw, calc((100svh - 520px) / 56)); --cx: 50vw; }
+    .planche { --W: min(calc(112vw / var(--span)), calc((100svh - 540px) / (var(--top) + var(--front))), 440px); --cx: 50vw; --cy: calc((100svh - 540px) / 2 + (var(--top) - var(--front)) / 2 * var(--W)); }
   }
 }
 @media (max-width: 600px) {
