@@ -41,6 +41,16 @@ export function splitName(name) {
   return { pre: pre.toLocaleLowerCase('fr'), main };
 }
 
+// Burger de la semaine : seul le premier de la planche portant cette étiquette est servi cette semaine.
+// Les autres burgers « de la semaine » sont ceux des semaines passées : ils restent sur la planche, sans prix.
+export const isWeeklyLabel = (label) => /semaine/i.test(label || 'Burger de la semaine');
+export function isPastWeekly(b, list) {
+  if (!isWeeklyLabel(b?.label)) return false;
+  const current = list.find((x) => safeImage(x.image) && isWeeklyLabel(x.label));
+  return Boolean(current) && current.id !== b.id;
+}
+const labelOf = (b, list) => (isPastWeekly(b, list) ? 'Ancien burger de la semaine' : b.label || 'Burger de la semaine');
+
 // Largeur des burgers selon leur nombre : ils ne se chevauchent jamais, même à six.
 const sizeFactor = (n) => (n >= 6 ? 0.86 : n === 5 ? 0.93 : 1);
 
@@ -67,7 +77,7 @@ export function plancheHtml(burgers, { actions, admin = false, heading = '' }) {
     ${heading ? `<h1 class="sr-only">${esc(heading)}</h1>` : ''}
     <div class="planche__bokeh" aria-hidden="true">${BOKEH.map(([x, y, s, c, o, d]) => `<span data-depth="${d}" style="--x:${x}%;--y:${y}%;--s:${s}vmin;--c:${c};--o:${o}"></span>`).join('')}</div>
     <div class="planche__copy" data-copy aria-live="polite">
-      <p class="planche__label" data-part="label">${esc(b0.label || 'Burger de la semaine')}</p>
+      <p class="planche__label" data-part="label">${esc(labelOf(b0, list))}</p>
       <h2 class="planche__title" data-part="title">${titleHtml(b0)}</h2>
       <p class="planche__desc" data-part="desc"${b0.description ? '' : ' hidden'}>${esc(b0.description || '')}</p>
       <ul class="planche__tags" data-part="tags" aria-label="Ingrédients phares"${b0.tags?.length ? '' : ' hidden'}>${tagsHtml(b0)}</ul>
@@ -218,7 +228,7 @@ export function mountPlanche(section, { burgers, actions }) {
   // --- Texte ---
   function renderText() {
     const b = list[st.index];
-    part('label').textContent = b.label || 'Burger de la semaine';
+    part('label').textContent = labelOf(b, list);
     part('title').innerHTML = titleHtml(b);
     part('desc').textContent = b.description || '';
     part('desc').hidden = !b.description;

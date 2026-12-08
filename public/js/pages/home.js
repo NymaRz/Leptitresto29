@@ -4,7 +4,7 @@ import { $, $$, esc, money, safeImage, parisNow, addDays, weekdayOf, DAY_NAMES, 
 import { api } from '../api.js';
 import { state, menuGroups, gourmandProduct } from '../store.js';
 import { refreshTracker } from '../tracker.js';
-import { plancheHtml, mountPlanche } from '../planche.js';
+import { plancheHtml, mountPlanche, isWeeklyLabel, isPastWeekly } from '../planche.js';
 import { allergenText } from '../allergens.js';
 
 // ---------- État de la page ----------
@@ -209,6 +209,10 @@ function plancheActions(b) {
   const s = state.services;
   const product = b.productId ? state.products.find((p) => p.id === b.productId) : null;
   const cents = b.priceCents ?? product?.priceCents ?? null;
+  // Burger d'une semaine passée : prix barré et courte mention, on ne le commande plus.
+  if (isPastWeekly(b, state.planche || [])) {
+    return `<p class="planche__price is-past">${cents != null ? `<s><span class="sr-only">Ancien prix : </span>${money(cents)}</s>` : ''}<small>Pas à la carte cette semaine</small></p>`;
+  }
   if (s.clickCollect.enabled && product?.soldOut) return `<span class="stamp stamp--light">Épuisé aujourd’hui</span>`;
   if (s.clickCollect.enabled && product) {
     const price = cents != null ? `<span class="planche__sep" aria-hidden="true">•</span><span>${money(cents)}</span>` : '';
@@ -275,7 +279,7 @@ function gourmandNote() {
 
 // Le burger de la semaine du moment : le premier de la planche portant cette étiquette.
 function weeklyBoard() {
-  return (state.planche || []).find((b) => safeImage(b.image) && /semaine/i.test(b.label || 'Burger de la semaine')) || null;
+  return (state.planche || []).find((b) => safeImage(b.image) && isWeeklyLabel(b.label)) || null;
 }
 // Dans la carte, la ligne « Burger de la semaine » nomme celui du moment et renvoie vers la planche
 // (sa description est déjà sur la planche : pas de doublon).

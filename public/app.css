@@ -430,6 +430,10 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 .planche__actions:empty { display: none; }
 /* Prix seul, discret : la carte complète est juste en dessous. */
 .planche__price { margin: 0; color: var(--gold); font: italic 700 clamp(18px, 1.6vw, 24px)/1 var(--display); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+/* Burger d'une semaine passée : prix barré, éteint, et une mention discrète. */
+.planche__price.is-past { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; color: var(--muted-light); }
+.planche__price.is-past s { text-decoration-thickness: 2px; text-decoration-color: rgba(232, 189, 74, .7); opacity: .75; }
+.planche__price.is-past small { font: 500 13px/1.3 var(--body); letter-spacing: .02em; color: #a89d8d; }
 /* Coup de pouce « ça tourne » : une main glisse sur le bas du burger, une seule fois. */
 .planche__swipe {
   position: absolute; left: 50%; bottom: 7%; z-index: 3;

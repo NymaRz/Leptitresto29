@@ -135,6 +135,7 @@ Le click & collect, la réservation en ligne et les comptes clients restent dans
 ## Burger de la semaine → Exposition, tout seul
 
 - Le **burger de la semaine** est le premier burger de la planche dont l'étiquette contient « semaine » (étiquette par défaut).
+- **Seul le burger de cette semaine a un prix.** Les autres burgers « de la semaine » posés sur la planche sont ceux des semaines passées : étiquette « Ancien burger de la semaine », prix barré et mention discrète « Pas à la carte cette semaine ». Un burger sans « semaine » dans son étiquette (burger permanent) garde son prix.
 - **« Poser sur la planche »** un nouveau burger de la semaine le met **en n°1**. Si la planche est pleine, le plus ancien burger de la semaine repart dans la galerie au lieu d'un refus.
 - Quand le burger de la semaine change, **l'ancien rejoint l'Exposition** avec la semaine où il était à l'affiche (même photo, rien à refaire). Une fois par burger, et un échange le jour même (essai, erreur) ne compte pas. Ces entrées se retirent de l'Exposition comme les autres, sans effacer la photo de la galerie.
 
