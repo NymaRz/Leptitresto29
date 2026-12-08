@@ -214,6 +214,7 @@ export async function render(opts = {}) {
     else {
       document.body.classList.toggle('photo-edit', photoMode());
       view.insertAdjacentHTML('beforeend', `<button type="button" class="edit-pill" data-photo-mode aria-pressed="${photoMode()}">${icon('image', 18)}<span>${photoMode() ? 'Terminer les photos' : 'Modifier les photos'}</span></button>`);
+      watchPill(view);
     }
     enablePhotoEditing(view, { onChange: () => refreshView() });
   } else {
@@ -223,6 +224,19 @@ export async function render(opts = {}) {
   document.title = { '/connexion': `Connexion · ${name}`, '/compte': `Mon compte · ${name}`, '/exposition': `L’exposition · ${name}` }[path]
     || (layout === 'admin' ? `Administration · ${name}` : `${name} · Burgers maison à ${state.content.town}`);
   if (!opts.keepScroll) requestAnimationFrame(() => scrollToHash(false));
+}
+
+// Le bouton « Modifier les photos » s'efface tant que les flèches de la planche sont à l'écran :
+// il les couvrirait, et la planche a son propre bouton « Modifier la planche ».
+let pillWatch = null;
+function watchPill(view) {
+  pillWatch?.disconnect();
+  pillWatch = null;
+  const pill = view.querySelector('.edit-pill');
+  const controls = view.querySelector('.planche__controls');
+  if (!pill || !controls || !('IntersectionObserver' in window)) return;
+  pillWatch = new IntersectionObserver(([entry]) => pill.classList.toggle('is-away', entry.isIntersecting));
+  pillWatch.observe(controls);
 }
 
 // Mode « Photos » des administrateurs, mémorisé sur cet appareil.

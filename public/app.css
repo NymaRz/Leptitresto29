@@ -350,28 +350,17 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 
 /* ---------- 11 bis. Accueil : la planche des burgers ---------- */
 /* Planche ronde en chêne (photo) vue de biais, qui tourne ; burgers détourés debout dessus (6 au plus), texte à gauche.
-   Le burger mis en avant est devant, en grand ; les autres attendent derrière, plus petits et dans l'ombre.
-   Aucun burger n'en touche un autre : l'écart de l'anneau (--r) et les tailles (--sn, --sf, --sb) viennent d'une
-   simulation sur les vraies silhouettes, pour 2 à 6 burgers (planche.js, LAYOUT). Toutes les mesures sont en
-   « W », la largeur du burger mis en avant, calculée sur la place disponible (unités cqw/cqh de la scène). */
+   Le burger mis en avant est devant, en grand, sur le bord avant de la planche ; les autres attendent au fond, plus
+   petits et dans l'ombre, sans jamais se toucher. Tailles et places : calculées par planche.js (LAYOUT) selon la
+   place de la scène ; --shape, --stage-top et --stage-bottom lui disent comment occuper l'écran. */
 .planche {
-  --dur: 760ms;
-  /* Démarre tout de suite, freine en douceur, sans pointe de vitesse (qui saccade sur les grands écrans). */
-  --ease-turn: cubic-bezier(.25, .1, .25, 1);
-  --view: .62;               /* planche vue de biais : 1 = vue du dessus */
-  --sn: .62; --sf: .5; --sb: .44;   /* tailles des burgers voisins, plus loin, au fond */
-  --r: .86; --rb: 1.12; --span: 2.24; --top: .93; --bottom: .75; --front: .58;   /* 5 burgers ; remplacé selon le nombre */
+  --shape: landscape; --stage-top: 40; --stage-bottom: 44;
   --pad: max(var(--gutter), min(calc((100vw - 1240px) / 2), 8vw));
-  --copy-w: min(540px, max(300px, 36vw));
-  /* Ordinateur : la planche occupe la place à droite du texte, centrée. */
-  --left: calc(var(--pad) + var(--copy-w) + 24px);
-  --W: min(calc((100cqw - var(--left) - var(--pad)) / var(--span)), calc((100cqh - 96px) / (var(--top) + var(--bottom))), 560px);
-  --cx: calc((var(--left) + 100cqw - var(--pad)) / 2);
-  --cy: calc((100cqh - 28px) / 2 + (var(--top) - var(--bottom)) / 2 * var(--W));
+  --copy-w: min(480px, max(300px, 33vw));
   position: relative; isolation: isolate; overflow: hidden;
   height: calc(100svh - var(--topbar) - 38px); min-height: 560px; max-height: 1100px;
   background:
-    radial-gradient(70% 60% at 72% 42%, rgba(232, 189, 74, .10), transparent 70%),
+    radial-gradient(60% 55% at 70% 48%, rgba(232, 189, 74, .11), transparent 70%),
     radial-gradient(120% 95% at 30% 40%, var(--night-3) 0%, var(--night) 66%);
   color: var(--surface);
   touch-action: pan-y pinch-zoom;
@@ -379,60 +368,52 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 }
 .planche.is-multi { cursor: grab; }
 .planche.is-dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; }
-.planche.is-intro .planche__wheel, .planche.is-intro .planche__copy, .planche.is-intro .planche__controls { opacity: 0; }
+.planche.is-intro .planche__wheel, .planche.is-intro .planche__burgers, .planche.is-intro .planche__copy, .planche.is-intro .planche__controls { opacity: 0; }
 .planche__bokeh { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
 .planche__bokeh span { position: absolute; left: var(--x); top: var(--y); width: var(--s); height: var(--s); border-radius: 50%; background: radial-gradient(circle, rgba(var(--c), var(--o)) 0%, rgba(var(--c), calc(var(--o) * .45)) 38%, rgba(var(--c), 0) 70%); will-change: transform; }
 
-.planche__stage { position: absolute; inset: 0; container-type: size; }
-.planche__wheel { position: absolute; z-index: 1; left: calc(var(--cx) - var(--rb) * var(--W)); top: calc(var(--cy) - var(--rb) * var(--W)); width: calc(2 * var(--rb) * var(--W)); height: calc(2 * var(--rb) * var(--W)); pointer-events: none; transition: opacity .7s ease; }
-/* Tout le disque est aplati (vue de biais) ; chaque burger se redresse (scaleY inverse) et reste debout. */
-.planche__disc { position: absolute; inset: 0; transform: scaleY(var(--view)); }
+.planche__stage { position: absolute; inset: 0; }
+.planche__wheel { position: absolute; z-index: 1; pointer-events: none; transition: opacity .7s ease; }
+/* Tout le disque est aplati (vue de biais) ; la planche tourne dedans. */
+.planche__disc { position: absolute; inset: 0; transform: scaleY(.58); }
 /* Épaisseur de la planche (chant visible devant) et ombre portée sur la table. */
 .planche__base {
   position: absolute; inset: 0; border-radius: 50%;
-  transform: translateY(calc(var(--W) * .06 / var(--view)));
+  transform: translateY(calc(var(--W, 300px) * .1));
   background: radial-gradient(farthest-side at 50% 40%, #5a3a22 0%, #3d2615 70%, #24160c 100%);
-  box-shadow: 0 calc(var(--W) * .04) calc(var(--W) * .05) rgba(0, 0, 0, .65), 0 calc(var(--W) * .14) calc(var(--W) * .3) rgba(0, 0, 0, .55);
+  box-shadow: 0 calc(var(--W, 300px) * .06) calc(var(--W, 300px) * .08) rgba(0, 0, 0, .6), 0 calc(var(--W, 300px) * .22) calc(var(--W, 300px) * .4) rgba(0, 0, 0, .5);
 }
-.planche__wood, .planche__slots { position: absolute; inset: 0; border-radius: 50%; transform: rotate(0deg); transition: transform var(--dur) var(--ease-turn); will-change: transform; }
+.planche__wood { position: absolute; inset: 0; border-radius: 50%; will-change: transform; }
 .planche__wood img { width: 100%; height: 100%; max-width: none; border-radius: 50%; user-select: none; -webkit-user-drag: none; }
-/* Lumière de salle fixe : reflet doux en haut à gauche, chant qui accroche la lumière, côté opposé dans l'ombre. */
+/* Lumière de salle fixe : reflet doux en haut à gauche, bord qui accroche la lumière, fond de la planche plus sombre. */
 .planche__light {
   position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
   background:
-    radial-gradient(42% 36% at 36% 30%, rgba(255, 222, 170, .13), transparent 72%),
-    radial-gradient(circle at 50% 50%, transparent 62%, rgba(0, 0, 0, .22) 100%),
-    linear-gradient(135deg, rgba(255, 224, 180, .05), transparent 45%, rgba(0, 0, 0, .22));
+    radial-gradient(42% 36% at 38% 34%, rgba(255, 222, 170, .14), transparent 72%),
+    radial-gradient(circle at 50% 58%, transparent 58%, rgba(0, 0, 0, .26) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, .2), transparent 45%),
+    linear-gradient(135deg, rgba(255, 224, 180, .05), transparent 45%, rgba(0, 0, 0, .2));
   box-shadow: inset .22vmin .3vmin .25vmin rgba(255, 214, 160, .2), inset .6vmin .8vmin 1.4vmin rgba(255, 214, 150, .07), inset -.4vmin -.6vmin 1vmin rgba(0, 0, 0, .4);
 }
-/* Le burger mis en avant est devant (en bas) ; le suivant attend à droite : glisser vers la gauche l'amène. */
-.planche__slot { --a: calc(90deg - var(--i) * var(--step)); position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: rotate(var(--a)) translateX(calc(var(--r) * var(--W))) rotate(calc(-1 * var(--a))); }
-/* Le plus proche passe devant. */
-.planche__slot:has(.is-active) { z-index: 4; }
-.planche__slot:has(.is-near) { z-index: 3; }
-.planche__slot:has(.is-far) { z-index: 2; }
-/* Chaque burger est posé par sa base sur l'anneau, se contre-tourne et se redresse pour rester debout. */
+/* Les burgers : placés image par image par planche.js (position, taille, profondeur, ombre). */
+.planche__burgers { position: absolute; inset: 0; z-index: 2; isolation: isolate; pointer-events: none; transition: opacity .7s ease; }
+.planche:not(.is-laid) .planche__burgers { visibility: hidden; }
 .pburger {
-  --scale: var(--sb); --dim: 1;
-  position: absolute; left: calc(var(--W) * -.5); top: calc(var(--W) * -.825);
-  width: var(--W); aspect-ratio: 400 / 330;
-  transform-origin: 50% 100%;
-  transform: rotate(var(--counter, 0deg)) scaleY(calc(1 / var(--view))) rotate(var(--tilt, 0deg)) scale(var(--scale));
-  transition: transform var(--dur) var(--ease-turn);
-  will-change: transform;
-  pointer-events: auto; cursor: pointer;
+  --dim: 1;
+  position: absolute; left: 0; top: 0; width: var(--W, 300px); aspect-ratio: 400 / 330;
+  transform-origin: 50% 100%; will-change: transform;
+  pointer-events: none;
 }
-.pburger.is-active { --scale: 1; --dim: 0; cursor: inherit; }
-.pburger.is-near { --scale: var(--sn); }
-.pburger.is-far { --scale: var(--sf); }
-@media (hover: hover) { .pburger:not(.is-active):hover { --dim: .65; } }
+/* Zone cliquable : le burger lui-même, pas son cadre transparent (qui recouvrirait ses voisins). */
+.pburger__hit { position: absolute; z-index: 1; left: 13%; right: 13%; top: 14%; bottom: 0; border-radius: 48% 48% 22% 22% / 60% 60% 18% 18%; pointer-events: auto; cursor: pointer; }
+.pburger.is-active .pburger__hit { cursor: inherit; }
+@media (hover: hover) { .pburger:not(.is-active):hover .pburger__img { filter: brightness(1.22); } }
 .pburger__inner { position: absolute; inset: 0; }
 .pburger__photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; }
 .pburger:not(.is-active) .pburger__photo { filter: brightness(.62) blur(1px); }
-.pburger__img { position: absolute; left: -15%; top: -6%; width: 130%; height: 136%; max-width: none; transition: opacity var(--dur) var(--ease-turn); }
+.pburger__img { position: absolute; left: -15%; top: -6%; width: 130%; height: 136%; max-width: none; transition: filter .2s; }
 .pburger__img--sharp { opacity: calc(1 - var(--dim)); }
 .pburger__img--dim { opacity: var(--dim); }
-.planche.is-dragging .planche__wood, .planche.is-dragging .planche__slots, .planche.is-dragging .pburger { transition: none !important; }
 
 .planche__copy { position: absolute; z-index: 4; left: var(--pad); top: 50%; width: var(--copy-w); transform: translateY(-52%); pointer-events: none; }
 .planche__copy a, .planche__copy button { pointer-events: auto; }
@@ -488,18 +469,20 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 .planche__edit:hover { background: var(--gold-hot); }
 
 @media (max-width: 1180px) and (min-aspect-ratio: 4/5) { .planche__main { font-size: calc(clamp(48px, 7vw, 128px) * var(--fit, 1)); } }
-/* Écran en hauteur (téléphone, tablette) : texte en haut, planche dessous, le burger mis en avant en haut de la planche.
-   Le tout remplit l'écran et tient au-dessus de la barre du bas, flèches comprises, même sur un petit téléphone. */
+/* Écran en hauteur (téléphone, tablette) : texte en haut, planche dessous, le burger mis en avant devant, en grand.
+   Le tout remplit l'écran et tient au-dessus de la barre du bas. Les flèches sont dans les coins du bas, de part et
+   d'autre du burger, et le compteur entre les deux, sous son pied. */
 @media (max-aspect-ratio: 4/5) {
   .planche {
-    /* La planche peut déborder un peu sur les côtés (6vw de chaque côté) ; flèches en bas, au centre. */
-    --W: min(calc((100cqw + 12vw) / var(--span)), calc((100cqh - 66px) / (var(--top) + var(--front))), 440px);
-    --cx: 50cqw; --cy: calc((100cqh - 62px) / 2 + (var(--top) - var(--front)) / 2 * var(--W));
+    --shape: portrait; --stage-top: 6; --stage-bottom: 30;
     display: flex; flex-direction: column; height: calc(100svh - var(--topbar) - 34px); min-height: 0; max-height: 1180px;
   }
   .planche__copy { position: relative; left: auto; top: auto; width: auto; padding: clamp(20px, 4vw, 36px) var(--pad) 0; transform: none; }
   .planche__stage { position: relative; inset: auto; flex: 1 1 0; min-height: 0; }
-  .planche__controls { left: 50%; bottom: 10px; translate: -50% 0; gap: 10px; }
+  .planche__controls { left: 10px; right: 10px; bottom: 6px; justify-content: space-between; align-items: flex-end; gap: 0; pointer-events: none; }
+  .planche__controls > * { pointer-events: auto; }
+  .planche__counter { margin: 0 0 4px; }
+  .planche__nav { width: 44px; height: 44px; background: rgba(19, 17, 15, .72); }
   .planche__label { margin-bottom: 10px; }
   .planche__title { margin-bottom: 12px; }
   .planche__main { font-size: calc(clamp(46px, 14vw, 104px) * var(--fit, 1)); }
@@ -519,7 +502,7 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
   .planche__hint { display: none; }
 }
 @media (max-width: 860px) and (min-aspect-ratio: 4/5) {
-  .planche { height: calc(100svh - var(--topbar) - 34px); min-height: 480px; --W: min(calc((100cqw - var(--left) - var(--pad)) / var(--span)), calc((100cqh - 160px) / (var(--top) + var(--bottom))), 560px); --cy: calc((100cqh - 90px) / 2 + (var(--top) - var(--bottom)) / 2 * var(--W)); }
+  .planche { height: calc(100svh - var(--topbar) - 34px); min-height: 480px; --stage-top: 24; --stage-bottom: 84; }
   .planche__controls { bottom: calc(76px + env(safe-area-inset-bottom)); }
 }
 /* La barre du bas recouvre le bas de l'écran : la scène s'arrête au-dessus, la planche continue dessous. */
@@ -542,16 +525,6 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 /* Très petit écran (iPhone SE dans Safari) : la description cède sa place au burger. */
 @media (max-aspect-ratio: 4/5) and (max-height: 620px) {
   .planche__desc { display: none; }
-}
-/* Navigateurs sans unités de conteneur (Safari 15) : mêmes proportions, calculées sur l'écran. */
-@supports not (width: 1cqh) {
-  .planche {
-    --W: min(calc((100vw - var(--left) - var(--pad)) / var(--span)), calc((100svh - 250px) / (var(--top) + var(--bottom))), 560px);
-    --cx: calc((var(--left) + 100vw - var(--pad)) / 2); --cy: calc(50svh - 88px + (var(--top) - var(--bottom)) / 2 * var(--W));
-  }
-  @media (max-aspect-ratio: 4/5) {
-    .planche { --W: min(calc(112vw / var(--span)), calc((100svh - 540px) / (var(--top) + var(--front))), 440px); --cx: 50vw; --cy: calc((100svh - 540px) / 2 + (var(--top) - var(--front)) / 2 * var(--W)); }
-  }
 }
 @media (max-width: 600px) {
   .planche__more { display: none; }
@@ -1075,6 +1048,8 @@ details.doc[open] > summary h2::after { content: " −"; }
 .carousel--empty .carousel__add { position: relative; top: auto; left: auto; }
 .edit-pill { position: fixed; z-index: 60; left: 16px; bottom: calc(18px + env(safe-area-inset-bottom)); display: inline-flex; align-items: center; gap: 8px; min-height: 46px; padding: 10px 18px; border: 2px solid var(--ink); border-radius: 999px; background: var(--gold); color: var(--ink); font-weight: 800; box-shadow: 4px 4px 0 var(--ink); }
 .edit-pill[aria-pressed="true"] { background: var(--ink); color: var(--gold); }
+.edit-pill { transition: opacity .3s, translate .3s, visibility .3s; }
+.edit-pill.is-away { opacity: 0; translate: 0 14px; visibility: hidden; pointer-events: none; }
 
 /* ---------- 25. Mouvement ---------- */
 .js-reveal [data-reveal] { opacity: 0; transform: translateY(26px); transition: opacity .8s var(--ease), transform .8s var(--ease); }
