@@ -1418,6 +1418,23 @@ async function handleApi(request, env, url) {
     return json({ planche: await listCutouts(env, { boardOnly: true }), exhibited });
   }
 
+  // Nouvelle photo pour un burger existant (même nom, même place) : l'entrée d'Exposition qui en vient suit.
+  if (method === 'POST' && (m = path.match(/^\/api\/admin\/burgers\/([\w-]{1,64})\/image$/))) {
+    const row = await env.DB.prepare('SELECT id, image, object_key FROM burger_cutouts WHERE id = ?').bind(m[1]).first();
+    if (!row) throw new HttpError(404, 'Burger introuvable dans la galerie.');
+    let form;
+    try { form = await request.formData(); } catch { throw new HttpError(400, 'Envoi de la photo invalide.'); }
+    const size = (v) => (Number(v) > 0 ? Math.min(4000, Math.round(Number(v))) : null);
+    const stored = await storeCutoutImage(env, form.get('image'));
+    await env.DB.batch([
+      env.DB.prepare('UPDATE burger_cutouts SET image = ?, object_key = ?, width = ?, height = ? WHERE id = ?')
+        .bind(stored.image, stored.key, size(form.get('width')), size(form.get('height')), row.id),
+      env.DB.prepare('UPDATE exhibits SET image = ?, object_key = ? WHERE cutout_id = ? AND object_key IS ?').bind(stored.image, stored.key, row.id, row.object_key),
+    ]);
+    await releaseImage(env, row.object_key);
+    return json({ burger: cutoutView(await env.DB.prepare('SELECT * FROM burger_cutouts WHERE id = ?').bind(row.id).first()) });
+  }
+
   if ((m = path.match(/^\/api\/admin\/burgers\/([\w-]{1,64})$/))) {
     const row = await env.DB.prepare('SELECT * FROM burger_cutouts WHERE id = ?').bind(m[1]).first();
     if (!row) throw new HttpError(404, 'Burger introuvable dans la galerie.');

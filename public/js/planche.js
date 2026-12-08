@@ -5,9 +5,10 @@
 // Les burgers sont choisis et détourés dans l'administration (onglet « La planche »).
 
 import { esc, icon, safeImage } from './util.js';
+import { BUN_RATIO } from './burger-frame.js';
 
 export const MAX_BOARD = 6;
-const DURATION = 900;
+const DURATION = 760; // un tour d'un burger à l'autre (ms)
 const DRAG_DEG_PER_PX = 0.15;
 const DRAG_THRESHOLD = 45;
 const FLICK_VELOCITY = 0.3;
@@ -149,9 +150,11 @@ function bake(img, W, kind) {
     ctx.restore();
   };
   // Lumière venant d'en haut à gauche : ombre portée douce décalée, occlusion large, contact serré sous le pain.
-  blob(dw * 0.6, dw * 0.15, [[0, 'rgba(12,6,2,.55)'], [0.45, 'rgba(12,6,2,.28)'], [1, 'rgba(12,6,2,0)']], dw * 0.06, dw * 0.035);
-  blob(dw * 0.54, dw * 0.07, [[0, 'rgba(8,4,1,.62)'], [0.6, 'rgba(8,4,1,.3)'], [1, 'rgba(8,4,1,0)']]);
-  blob(dw * 0.45, dw * 0.034, [[0, 'rgba(0,0,0,.9)'], [0.7, 'rgba(0,0,0,.55)'], [1, 'rgba(0,0,0,0)']], 0, -dw * 0.003);
+  // Les ombres suivent la largeur du pain (cadrage commun : BUN_RATIO de la largeur de l'image).
+  const bw = dw * BUN_RATIO;
+  blob(bw * 0.72, bw * 0.18, [[0, 'rgba(12,6,2,.55)'], [0.45, 'rgba(12,6,2,.28)'], [1, 'rgba(12,6,2,0)']], bw * 0.072, bw * 0.042);
+  blob(bw * 0.65, bw * 0.084, [[0, 'rgba(8,4,1,.62)'], [0.6, 'rgba(8,4,1,.3)'], [1, 'rgba(8,4,1,0)']]);
+  blob(bw * 0.54, bw * 0.041, [[0, 'rgba(0,0,0,.9)'], [0.7, 'rgba(0,0,0,.55)'], [1, 'rgba(0,0,0,0)']], 0, -bw * 0.0036);
   let source = img;
   if (kind === 'dim') {
     const small = document.createElement('canvas');
@@ -244,10 +247,10 @@ export function mountPlanche(section, { burgers, actions }) {
     const chars = [...title.querySelectorAll('.char')];
     if (pre) anims.push(pre.animate([{ transform: 'translateY(14px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 500, easing: easeOut, fill: 'backwards' }));
     chars.forEach((c, k) => anims.push(c.animate([{ transform: 'translateY(30px)', opacity: 0 }, { transform: 'none', opacity: 1 }],
-      { duration: 560, delay: 60 + k * 30, easing: easeOut, fill: 'backwards' })));
-    const after = Math.min(chars.length * 30, 300);
+      { duration: 480, delay: 40 + k * 24, easing: easeOut, fill: 'backwards' })));
+    const after = Math.min(chars.length * 24, 240);
     copyParts.filter((el) => el !== title).forEach((el, k) => anims.push(el.animate([{ transform: 'translateY(12px)', opacity: 0 }, { transform: 'none', opacity: 1 }],
-      { duration: 500, delay: (k === 0 ? 0 : after) + k * 80, easing: easeOut, fill: 'backwards' })));
+      { duration: 440, delay: (k === 0 ? 0 : after) + k * 60, easing: easeOut, fill: 'backwards' })));
   }
   function updateText({ intro = false } = {}) {
     clearTimeout(st.swap);
@@ -257,18 +260,18 @@ export function mountPlanche(section, { burgers, actions }) {
     const outs = [];
     const title = part('title');
     const pre = title.querySelector('.planche__pre');
-    if (pre) outs.push(pre.animate([{ opacity: 1 }, { transform: 'translateY(-14px)', opacity: 0 }], { duration: 260, easing: 'ease-in', fill: 'forwards' }));
+    if (pre) outs.push(pre.animate([{ opacity: 1 }, { transform: 'translateY(-14px)', opacity: 0 }], { duration: 220, easing: 'ease-in', fill: 'forwards' }));
     [...title.querySelectorAll('.char')].forEach((c, k) => outs.push(c.animate([{ opacity: 1 }, { transform: 'translateY(-20px)', opacity: 0 }],
-      { duration: 300, delay: k * 20, easing: 'cubic-bezier(.5,0,.9,.4)', fill: 'forwards' })));
+      { duration: 240, delay: k * 14, easing: 'cubic-bezier(.5,0,.9,.4)', fill: 'forwards' })));
     copyParts.filter((el) => el !== title).forEach((el, k) => outs.push(el.animate([{ opacity: 1 }, { transform: 'translateY(-12px)', opacity: 0 }],
-      { duration: 240, delay: k * 50, easing: 'ease-in', fill: 'forwards' })));
+      { duration: 200, delay: k * 40, easing: 'ease-in', fill: 'forwards' })));
     anims.push(...outs);
     st.swap = setTimeout(() => {
       outs.forEach((a) => a.cancel());
       anims = [];
       renderText();
       animateIn();
-    }, 350);
+    }, 290);
   }
   function updateCounter(dir = 1) {
     if (!countEl) return;
@@ -300,12 +303,11 @@ export function mountPlanche(section, { burgers, actions }) {
     setDuration(ms);
     applyRotation(st.rotation);
     applyStates();
-    updateText();
-    updateCounter(dir);
+    // Le texte change à l'image suivante : la rotation démarre d'abord, sans attendre ce travail.
+    requestAnimationFrame(() => { if (st.alive) { updateText(); updateCounter(dir); } });
     afterTransition(rotors[1], ms).then(() => {
       st.busy = false;
       setDuration(DURATION);
-      if (!reduced && st.alive) els[st.index].querySelector('.pburger__inner').animate([{ transform: 'scale(1)' }, { transform: 'scale(1.03)' }, { transform: 'scale(1)' }], { duration: 400, easing: 'ease-out' });
       schedule();
     });
     return true;

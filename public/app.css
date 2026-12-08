@@ -351,8 +351,9 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 /* ---------- 11 bis. Accueil : la planche des burgers ---------- */
 /* Planche ronde en chêne (photo) qui tourne, burgers détourés posés dessus (6 au plus), texte du burger à gauche. */
 .planche {
-  --dur: 900ms;
-  --turn: cubic-bezier(.65, 0, .15, 1);
+  --dur: 760ms;
+  /* Démarre tout de suite, freine en douceur, sans pointe de vitesse (qui saccade sur les grands écrans). */
+  --turn: cubic-bezier(.25, .1, .25, 1);
   --k: 1;
   --active: 240deg;          /* place du burger mis en avant (sens horaire depuis la droite) */
   --wheel: 140vmin;
@@ -453,7 +454,7 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 .planche__more:hover { color: var(--surface); border-color: var(--gold); }
 
 .planche__controls { position: absolute; z-index: 5; left: var(--pad); bottom: clamp(40px, 7vh, 72px); display: flex; align-items: center; gap: 12px; transition: opacity .4s; }
-.planche__nav { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 1px solid rgba(255, 250, 243, .22); border-radius: 50%; background: rgba(19, 17, 15, .72); color: var(--surface); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); transition: background-color .2s, border-color .2s, color .2s, transform .2s; }
+.planche__nav { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 1px solid rgba(255, 250, 243, .22); border-radius: 50%; background: rgba(19, 17, 15, .86); color: var(--surface); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); transition: background-color .2s, border-color .2s, color .2s, transform .2s; }
 .planche__nav:hover { background: var(--gold); border-color: var(--gold); color: var(--ink); }
 .planche__nav:active { transform: scale(.94); }
 .planche__counter { display: flex; align-items: center; margin: 0 4px; font: 500 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

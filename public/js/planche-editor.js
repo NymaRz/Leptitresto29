@@ -4,10 +4,10 @@
 
 import { esc, icon, money, toast, busy, safeImage } from './util.js';
 import { api } from './api.js';
+import { cleanIslands, frameBurger, FRAME_W, FRAME_H } from './burger-frame.js';
 
 const SEND_MAX = 1600;   // côté le plus long envoyé au détourage
 const EDIT_MAX = 1200;   // côté le plus long pendant les retouches
-const OUT_MAX = 1000;    // image finale enregistrée
 const UNDO_MAX = 15;
 const MAX_BOARD = 6;
 const LABELS = ['Burger de la semaine', 'Nouveauté', 'Le classique', 'Édition limitée', 'Le préféré des clients'];
@@ -45,48 +45,6 @@ async function prepare(file) {
 async function imageFromBlob(blob) {
   const bitmap = await createImageBitmap(blob);
   return bitmap;
-}
-
-// Ne garde que les grandes parties du burger : les petites miettes isolées du détourage disparaissent.
-// Le détourage laisse le burger presque opaque (250-254) et un voile très léger autour : on tranche net.
-function cleanIslands(mask) {
-  const { width: w, height: h } = mask;
-  const ctx = mask.getContext('2d');
-  const img = ctx.getImageData(0, 0, w, h);
-  const a = img.data;
-  const labels = new Int32Array(w * h);
-  const sizes = [0];
-  const stack = new Int32Array(w * h);
-  for (let start = 0; start < w * h; start++) {
-    if (labels[start] || a[start * 4 + 3] < 96) continue;
-    const id = sizes.length;
-    let top = 0;
-    let size = 0;
-    stack[top++] = start;
-    labels[start] = id;
-    while (top) {
-      const p = stack[--top];
-      size++;
-      const x = p % w;
-      const neighbours = [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w];
-      for (const q of neighbours) {
-        if (q < 0 || q >= w * h || labels[q] || a[q * 4 + 3] < 96) continue;
-        labels[q] = id;
-        stack[top++] = q;
-      }
-    }
-    sizes.push(size);
-  }
-  const biggest = Math.max(0, ...sizes);
-  if (!biggest) return;
-  for (let p = 0; p < w * h; p++) {
-    const id = labels[p];
-    const i = p * 4 + 3;
-    if (id && sizes[id] < biggest * 0.12) a[i] = 0;
-    else if (a[i] >= 240) a[i] = 255;
-    else if (a[i] < 10) a[i] = 0;
-  }
-  ctx.putImageData(img, 0, 0);
 }
 
 function dialogShell(title, body) {
@@ -396,44 +354,15 @@ export function newBurger({ products = [], boardCount = 0, onSaved, file = null 
     }
   }
 
-  // --- Image finale : recadrée au plus près, 1000 px au plus ---
+  // --- Image finale : cadrage commun (même taille de pain pour tous les burgers, posé en bas) ---
   async function exportImage() {
-    const { width: w, height: h } = st.mask;
-    const a = st.mask.getContext('2d').getImageData(0, 0, w, h).data;
-    let minX = w;
-    let minY = h;
-    let maxX = -1;
-    let maxY = -1;
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        if (a[(y * w + x) * 4 + 3] > 12) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
-      }
-    }
-    if (maxX < 0) throw new Error('Le burger est entièrement effacé : utilisez « Recommencer ».');
-    const pad = Math.round(Math.max(maxX - minX, maxY - minY) * 0.02);
-    minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
-    maxX = Math.min(w - 1, maxX + pad); maxY = Math.min(h - 1, maxY + pad);
-    const cw = maxX - minX + 1;
-    const ch = maxY - minY + 1;
     compose();
-    const t = st.tmp; // burger détouré, en taille de travail
-    let scale = Math.min(1, OUT_MAX / Math.max(cw, ch));
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const out = canvasOf(Math.round(cw * scale), Math.round(ch * scale));
-      const ctx = out.getContext('2d');
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(t, minX, minY, cw, ch, 0, 0, out.width, out.height);
-      let blob = await toBlob(out, 'image/webp', 0.9);
-      if (!blob || blob.type !== 'image/webp') blob = await toBlob(out, 'image/png');
-      if (blob && blob.size <= 3.8 * 1024 * 1024) return { blob, width: out.width, height: out.height };
-      scale *= 0.75;
-    }
-    throw new Error('Image trop lourde : recadrez davantage.');
+    const out = frameBurger(st.tmp); // burger détouré, en taille de travail
+    if (!out) throw new Error('Le burger est entièrement effacé : utilisez « Recommencer ».');
+    let blob = await toBlob(out, 'image/webp', 0.9);
+    if (!blob || blob.type !== 'image/webp') blob = await toBlob(out, 'image/png');
+    if (!blob || blob.size > 3.8 * 1024 * 1024) throw new Error('Image trop lourde : réessayez avec une autre photo.');
+    return { blob, width: FRAME_W, height: FRAME_H };
   }
 
   async function toInfo() {
