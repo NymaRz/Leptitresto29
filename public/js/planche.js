@@ -1,8 +1,7 @@
 // La planche des burgers : le haut de l'accueil.
-// Une planche à découper ronde en bois huilé (dessinée par scripts/build-planche-bois.py), vue de biais, sous une
-// lumière de studio, tourne sur elle-même. Les burgers détourés y restent tous debout (6 au plus), bien droits et
-// entièrement sur le bois : celui de devant est mis en avant, en grand ; les autres attendent au fond, plus petits et
-// un peu flous (profondeur de champ), sans jamais se toucher. Glisser, flèches, segments ou clic sur un burger : la
+// Une planche à découper ronde en chêne (photo), vue de biais, tourne sur elle-même. Les burgers détourés y restent
+// tous debout (6 au plus), bien droits : celui de devant est mis en avant, en grand ; les autres attendent au fond,
+// serrés autour de lui, nets, sans jamais se toucher au repos. Glisser, flèches, segments ou clic sur un burger : la
 // planche tourne, le suivant arrive du fond à droite.
 // Les burgers sont choisis et détourés dans l'administration (onglet « La planche »).
 
@@ -46,41 +45,54 @@ export function isPastWeekly(b, list) {
 }
 const labelOf = (b, list) => (isPastWeekly(b, list) ? 'Ancien burger de la semaine' : b.label || 'Burger de la semaine');
 
-// Le burger mis en avant est DEVANT, en grand, posé sur la planche juste derrière la rainure ; les autres
-// attendent au fond, sur un arc, plus petits et flous. Tous sont entièrement sur le bois (aucun ne dépasse du bord).
+// Le burger mis en avant est DEVANT, en grand, posé sur le bord avant de la planche ; les autres attendent au fond,
+// serrés autour de lui sur un arc, assez grands pour qu'on les reconnaisse. Aucun ne dépasse de la planche.
 // Tout est mesuré en « W », la largeur du burger mis en avant. Valeurs tirées d'une simulation sur les silhouettes
-// réelles des burgers, pour 1 à 6 burgers : au repos, deux burgers restent écartés d'au moins 10 % de W ; pendant
-// la rotation, ils ne se touchent jamais.
+// réelles des burgers, pour 1 à 6 burgers : au repos, aucun burger n'en touche un autre (marge de 4 % de W).
 const VIEW = 0.58; // planche vue de biais (1 = vue du dessus)
-const PLATE = 1; // rayon de la planche
-const FRONT = 0.46; // pied du burger mis en avant, sous le centre de la planche (du bois reste visible devant lui)
-const DEPTH = 0.35; // plus un burger est au fond, plus il est petit
 const FRAME_H = 0.825; // hauteur du cadre d'un burger (largeur 1)
-// arc : demi-ouverture de l'arc du fond (degrés) ; bulge : écart sur le côté du trajet vers l'avant ;
-// back : taille des burgers du fond ; box : encombrement (repos et rotation) autour du centre de la planche.
+// plate : rayon de la planche ; front : pied du burger mis en avant (sous le centre de la planche) ; arc : demi-ouverture
+// de l'arc du fond (degrés) ; back : taille des burgers du fond ; depth : plus un burger est au fond, plus il est petit ;
+// bulge : écart sur le côté du trajet vers l'avant ; off : quand chaque burger quitte sa place pendant un pas (celui qui
+// libère une place part avant celui qui la prend) ; box : encombrement (repos et rotation) autour du centre.
 const LAYOUT = {
-  1: { arc: 0, bulge: 0, back: 0.3, box: [-0.492, 0.5, -0.258, 0.458] },
-  2: { arc: 0, bulge: 0.4, back: 0.34, box: [-0.742, 0.75, -0.642, 0.458] },
-  3: { arc: 50, bulge: 0.15, back: 0.42, box: [-0.75, 0.758, -0.667, 0.458] },
-  4: { arc: 55, bulge: 0.05, back: 0.34, box: [-0.725, 0.733, -0.633, 0.458] },
-  5: { arc: 55, bulge: 0.05, back: 0.28, box: [-0.733, 0.742, -0.617, 0.458] },
-  6: { arc: 70, bulge: 0, back: 0.26, box: [-0.825, 0.833, -0.617, 0.458] },
+  1: { plate: 0.8, front: 0.39, depth: 0.2, arc: 0, bulge: 0, back: 0.4, off: [0], box: [-0.492, 0.5, -0.325, 0.392] },
+  2: { plate: 0.86, front: 0.428, depth: 0.2, arc: 0, bulge: 0.4, back: 0.54, off: [0, 0.15], box: [-0.783, 0.792, -0.742, 0.425] },
+  3: { plate: 0.92, front: 0.466, depth: 0.2, arc: 30, bulge: 0.2, back: 0.5, off: [0, 0, 0], box: [-0.725, 0.733, -0.758, 0.467] },
+  4: { plate: 0.92, front: 0.466, depth: 0.2, arc: 60, bulge: 0.2, back: 0.5, off: [0.15, 0, 0.15, 0], box: [-0.85, 0.858, -0.733, 0.467] },
+  5: { plate: 0.92, front: 0.466, depth: 0.2, arc: 90, bulge: 0, back: 0.5, off: [0.15, 0.15, 0.3, 0.15, 0], box: [-0.9, 0.908, -0.717, 0.467] },
+  6: { plate: 0.92, front: 0.466, depth: 0.2, arc: 100, bulge: 0, back: 0.38, off: [0.2, 0.2, 0.2, 0, 0, 0], box: [-0.908, 0.917, -0.65, 0.467] },
 };
 const rad = (d) => (d * Math.PI) / 180;
+// Demi-largeur de la planche (vue de biais) à la hauteur y ; -1 au-delà du bord.
+const halfWidth = (R, y) => { const u = 1 - (y / (VIEW * R)) ** 2; return u > 0 ? R * Math.sqrt(u) : -1; };
+// Un burger ne dépasse pas : le bas du pain est sur le bois, et à hauteur de la garniture rien ne déborde sur les côtés.
+function fits(x, y, s, R) {
+  if (Math.abs(x) + 0.34 * s > halfWidth(R, y) - 0.015) return false;
+  const yl = y - 0.22 * s;
+  return !(yl > -VIEW * R && Math.abs(x) + 0.5 * s > halfWidth(R, yl) + 0.005);
+}
+// Distance au centre d'un burger du fond (angle th, taille s) : le plus près du bord possible sans qu'il dépasse.
+function rhoAt(th, s, R) {
+  let rho = R - 0.37 * s - 0.05;
+  while (rho > 0 && !fits(rho * Math.cos(rad(th)), VIEW * rho * Math.sin(rad(th)), s, R)) rho -= 0.005;
+  return rho;
+}
 // Places : 0 = devant ; 1 = au fond à droite (le suivant) ; … ; n-1 = au fond à gauche.
 function slotsFor(n) {
   const l = LAYOUT[n];
-  const slots = [{ x: 0, y: FRONT, s: 1, dim: 0 }];
+  const slots = [{ x: 0, y: l.front, s: 1, dim: 0 }];
   if (n < 2) return slots;
   const angles = n === 2 ? [-90 + l.arc] : Array.from({ length: n - 1 }, (_, k) => -90 + l.arc - (k * 2 * l.arc) / (n - 2));
   const s1 = Math.sin(rad(angles[0]));
   for (const th of angles) {
-    const s = l.back * (1 + DEPTH * (Math.sin(rad(th)) - s1));
-    const rho = PLATE - 0.05 - 0.76 * s; // tout le burger reste sur la planche, son arrière compris
+    const s = l.back * (1 + l.depth * (Math.sin(rad(th)) - s1));
+    const rho = rhoAt(th, s, l.plate);
     slots.push({ x: rho * Math.cos(rad(th)), y: VIEW * rho * Math.sin(rad(th)), s, dim: 1, th, rho });
   }
   return slots;
 }
+const smooth = (x) => { const u = Math.min(1, Math.max(0, x)); return u * u * (3 - 2 * u); };
 // Courbe de Bézier cubique (comme en CSS) : démarre tout de suite, freine en douceur.
 function bezier(x1, y1, x2, y2) {
   const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
@@ -129,8 +141,7 @@ export function plancheHtml(burgers, { actions, admin = false, heading = '' }) {
     <div class="planche__stage" data-stage>
       <div class="planche__wheel" aria-hidden="true"><div class="planche__disc">
         <div class="planche__base"></div>
-        <div class="planche__wood" data-wood><img src="/photos/planche-bois.webp" srcset="/photos/planche-bois-800.webp 800w, /photos/planche-bois.webp 1400w" sizes="(max-aspect-ratio: 4/5) 130vw, min(50vw, 1100px)" width="1400" height="1400" alt="" draggable="false" fetchpriority="high" decoding="async"></div>
-        <div class="planche__far"><div class="planche__wood" data-wood><img src="/photos/planche-bois-flou.webp" width="600" height="600" alt="" draggable="false" decoding="async"></div></div>
+        <div class="planche__wood" data-wood><img src="/photos/planche.webp" srcset="/photos/planche-800.webp 800w, /photos/planche.webp 1400w" sizes="(max-aspect-ratio: 4/5) 130vw, min(50vw, 1100px)" width="1400" height="1400" alt="" draggable="false" fetchpriority="high" decoding="async"></div>
         <div class="planche__light"></div>
       </div></div>
       <div class="planche__burgers" aria-hidden="true">
@@ -161,10 +172,11 @@ function loadImage(src) {
 }
 
 /**
- * « Cuisson » d'un burger : ombre de contact sur le bois (version nette) ou version en retrait, floue et
- * assombrie. Pendant la rotation, seules la position et l'opacité changent : l'animation reste fluide.
+ * « Cuisson » d'un burger : ombre de contact sur le bois (version nette) ou version du fond, à peine plus sombre
+ * (un peu moins de lumière), tout aussi nette. Pendant la rotation, seules la position et l'opacité changent :
+ * l'animation reste fluide.
  */
-function bake(img, W, kind, blur = 0) {
+function bake(img, W, kind) {
   const H = Math.round(W * 0.825);
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(W * 1.3);
@@ -197,25 +209,13 @@ function bake(img, W, kind, blur = 0) {
   blob(bw * 0.74, bw * 0.19, [[0, 'rgba(12,6,2,.62)'], [0.45, 'rgba(12,6,2,.32)'], [1, 'rgba(12,6,2,0)']], bw * 0.072, bw * 0.042);
   blob(bw * 0.66, bw * 0.088, [[0, 'rgba(8,4,1,.7)'], [0.6, 'rgba(8,4,1,.34)'], [1, 'rgba(8,4,1,0)']]);
   blob(bw * 0.54, bw * 0.041, [[0, 'rgba(0,0,0,.9)'], [0.7, 'rgba(0,0,0,.55)'], [1, 'rgba(0,0,0,0)']], 0, -bw * 0.0036);
-  let source = img;
-  if (kind === 'dim') {
-    const small = document.createElement('canvas');
-    small.width = Math.max(1, Math.round(dw / 2.4));
-    small.height = Math.max(1, Math.round(dh / 2.4));
-    small.getContext('2d').drawImage(img, 0, 0, small.width, small.height);
-    source = small;
-  }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  // Au fond, hors de la zone nette : flou de profondeur, comme le bois du fond (ignoré là où le navigateur ne le sait
-  // pas faire).
-  if (kind === 'dim' && blur > 0) ctx.filter = `blur(${blur.toFixed(2)}px)`;
-  ctx.drawImage(source, dx, dy, dw, dh);
-  ctx.filter = 'none';
+  ctx.drawImage(img, dx, dy, dw, dh);
   if (kind === 'dim') {
-    // Plus loin de la lumière : plus sombre, un peu plus chaud (la salle).
+    // Un peu plus loin de la lumière : à peine plus sombre, un peu plus chaud (la salle).
     ctx.globalCompositeOperation = 'source-atop';
-    ctx.fillStyle = 'rgba(14,7,2,.32)';
+    ctx.fillStyle = 'rgba(14,7,2,.14)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
   return canvas;
@@ -254,22 +254,30 @@ export function mountPlanche(section, { burgers, actions }) {
   // --- Placement ---
   const geo = { W: 0, cx: 0, cy: 0 };
   // Position d'un burger à la place continue rel (0 = devant ; 1 = au fond à droite ; N-1 = au fond à gauche).
+  // Vers « suivant », chaque burger va de sa place à la précédente, à son heure dans le pas (L.off) : le burger du fond
+  // à gauche s'écarte avant que celui de devant arrive, celui de droite avance avant que le suivant prenne sa place.
+  const LEN = 1 - Math.max(...L.off);
   function placeAt(rel) {
     const k = Math.floor(rel);
     const t = rel - k;
-    const a = SLOTS[k % N];
-    const b = SLOTS[(k + 1) % N];
-    if (k % N === 0 || (k + 1) % N === 0) {
+    const to = k % N;
+    if (t < 1e-6) return SLOTS[to];
+    const from = (k + 1) % N;
+    const p = smooth((1 - t - L.off[from]) / LEN);
+    const a = SLOTS[from];
+    const b = SLOTS[to];
+    if (from === 0 || to === 0) {
       // Entre le devant et le fond : trajet direct, un peu écarté sur le côté (à droite pour le suivant).
-      const side = L.bulge * Math.sin(Math.PI * t) * (k % N === 0 ? 1 : -1);
-      return { x: a.x + (b.x - a.x) * t + side, y: a.y + (b.y - a.y) * t, s: a.s + (b.s - a.s) * t, dim: a.dim + (b.dim - a.dim) * t };
+      const side = L.bulge * Math.sin(Math.PI * p) * (from === 0 ? -1 : 1);
+      return { x: a.x + (b.x - a.x) * p + side, y: a.y + (b.y - a.y) * p, s: a.s + (b.s - a.s) * p, dim: a.dim + (b.dim - a.dim) * p };
     }
-    // Au fond : le long de l'arc, comme posé sur la planche qui tourne.
+    // Au fond : le long de l'arc, comme posé sur la planche qui tourne, sans jamais dépasser du bord.
     let thb = b.th;
-    if (thb > a.th) thb -= 360;
-    const th = rad(a.th + (thb - a.th) * t);
-    const rho = a.rho + (b.rho - a.rho) * t;
-    return { x: rho * Math.cos(th), y: VIEW * rho * Math.sin(th), s: a.s + (b.s - a.s) * t, dim: 1 };
+    if (thb < a.th) thb += 360;
+    const deg = a.th + (thb - a.th) * p;
+    const sc = a.s + (b.s - a.s) * p;
+    const rho = rhoAt(deg, sc, L.plate);
+    return { x: rho * Math.cos(rad(deg)), y: VIEW * rho * Math.sin(rad(deg)), s: sc, dim: 1 };
   }
   function render(at) {
     st.at = at;
@@ -296,7 +304,8 @@ export function mountPlanche(section, { burgers, actions }) {
     const padT = parseFloat(cs.getPropertyValue('--stage-top')) || 0;
     const padB = parseFloat(cs.getPropertyValue('--stage-bottom')) || 0;
     const [x0, x1, y0, y1] = L.box;
-    const foot = Math.max(y1, FRONT) + 0.06; // ombre du burger de devant comprise
+    const PLATE = L.plate;
+    const foot = Math.max(y1, L.front) + 0.06; // ombre du burger de devant comprise
     let left = 0;
     let right = r.width;
     if (!portrait) {
@@ -308,9 +317,9 @@ export function mountPlanche(section, { burgers, actions }) {
     const ah = r.height - padT - padB;
     let W, top, bottom;
     if (portrait) {
-      // Téléphone, tablette en hauteur : la planche peut dépasser sur les côtés, jamais un burger.
-      top = -y0; bottom = foot;
-      W = Math.min((aw - 16) / (x1 - x0), ah / (top + bottom), (aw * 1.3) / (2 * PLATE), 460);
+      // Téléphone, tablette en hauteur : la planche entière tient dans l'écran, son chant compris.
+      top = -y0; bottom = Math.max(foot, VIEW * PLATE + 0.1);
+      W = Math.min((aw - 16) / (x1 - x0), ah / (top + bottom), (aw - 16) / (2 * PLATE), 460);
       geo.cx = left + aw / 2 - ((x0 + x1) / 2) * W;
     } else {
       // Ordinateur : la planche entière, à droite du texte. Elle peut mordre sur la marge de droite (jamais sur le
@@ -527,10 +536,9 @@ export function mountPlanche(section, { burgers, actions }) {
       const img = images[i];
       if (!img) return;
       const sharp = bake(img, W, 'sharp');
-      // Flou voulu à l'écran : environ 1,4 px CSS sur un burger du fond (taille moyenne L.back).
-      const dimW = Math.round(W * 0.5);
-      const dim = bake(img, dimW, 'dim', (1.4 * dimW) / (css * Math.max(0.2, L.back)));
-      if (sharp && dim) el.querySelector('.pburger__inner').replaceChildren(sharp, dim);
+      // Au fond, les burgers font au plus 60 % de celui de devant : une image plus petite suffit, aussi nette.
+      const dim = bake(img, Math.round(W * 0.6), 'dim');
+      if (sharp && dim) el.querySelector('.pburger__inner').replaceChildren(dim, sharp);
     });
   }
 
@@ -643,7 +651,7 @@ export function mountPlanche(section, { burgers, actions }) {
   async function start() {
     const loading = list.map(async (b, i) => { images[i] = await loadImage(safeImage(b.image)); });
     const intro = section.classList.contains('is-intro');
-    await Promise.race([Promise.all([loading[0], loadImage(wheel.querySelector('img').currentSrc || '/photos/planche-bois.webp')]), wait(1600)]);
+    await Promise.race([Promise.all([loading[0], loadImage(wheel.querySelector('img').currentSrc || '/photos/planche.webp')]), wait(1600)]);
     if (!st.alive) return;
     bakeAll(true);
     Promise.all(loading).then(() => st.alive && bakeAll(true));
