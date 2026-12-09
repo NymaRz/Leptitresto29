@@ -1,8 +1,9 @@
 // La planche des burgers : le haut de l'accueil.
-// Une planche à découper ronde (photo d'une vraie planche en chêne huilé), vue de biais, tourne sur elle-même.
-// Les burgers détourés y restent tous debout (6 au plus) : celui de devant est mis en avant, en grand, sur le bord
-// avant de la planche ; les autres attendent au fond, plus petits et dans l'ombre, sans jamais se toucher. Glisser,
-// flèches, boutons ou clic sur un burger : la planche tourne, le suivant arrive du fond à droite.
+// Une planche à découper ronde en bois huilé (dessinée par scripts/build-planche-bois.py), vue de biais, sous une
+// lumière de studio, tourne sur elle-même. Les burgers détourés y restent tous debout (6 au plus), bien droits et
+// entièrement sur le bois : celui de devant est mis en avant, en grand ; les autres attendent au fond, plus petits et
+// un peu flous (profondeur de champ), sans jamais se toucher. Glisser, flèches, segments ou clic sur un burger : la
+// planche tourne, le suivant arrive du fond à droite.
 // Les burgers sont choisis et détourés dans l'administration (onglet « La planche »).
 
 import { esc, icon, safeImage } from './util.js';
@@ -14,15 +15,8 @@ const DRAG_THRESHOLD = 45;
 const FLICK_VELOCITY = 0.3;
 const HINT_KEY = 'planche-tournee';
 const AUTOPLAY_DELAY = 7000;
-const TILTS = [-2, 2, -1, 2, -2, 1];
 // Main qui glisse (icône « pointer » de Lucide, licence ISC).
 const HAND = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 14a8 8 0 0 1-8 8"/><path d="M18 11v-1a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1"/><path d="M10 9.5V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v10"/><path d="M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>';
-// Lumières floues de la salle : position (%), taille (vmin), couleur, opacité, profondeur (parallaxe).
-const BOKEH = [
-  [6, 8, 22, '232,189,74', .16, .8], [18, 64, 14, '255,170,90', .11, .5], [30, 18, 9, '255,214,150', .15, .3],
-  [44, 4, 16, '232,189,74', .09, .6], [58, 12, 26, '255,150,70', .08, .9], [82, 6, 12, '255,214,150', .13, .4],
-  [70, 30, 8, '255,190,110', .12, .25], [12, 34, 7, '255,214,150', .16, .2],
-];
 
 let hintPlayed = false;
 let introPlayed = false; // l'entrée animée n'est jouée qu'une fois par visite
@@ -52,24 +46,25 @@ export function isPastWeekly(b, list) {
 }
 const labelOf = (b, list) => (isPastWeekly(b, list) ? 'Ancien burger de la semaine' : b.label || 'Burger de la semaine');
 
-// Le burger mis en avant est DEVANT, en grand, posé sur le bord avant de la planche ; les autres attendent
-// au fond, sur un arc, plus petits et dans l'ombre. Tout est mesuré en « W », la largeur du burger mis en avant.
-// Valeurs tirées d'une simulation sur les silhouettes réelles des burgers, pour 1 à 6 burgers : au repos, deux
-// burgers restent écartés d'au moins 19 % de W ; pendant la rotation, ils ne se touchent jamais.
+// Le burger mis en avant est DEVANT, en grand, posé sur la planche juste derrière la rainure ; les autres
+// attendent au fond, sur un arc, plus petits et flous. Tous sont entièrement sur le bois (aucun ne dépasse du bord).
+// Tout est mesuré en « W », la largeur du burger mis en avant. Valeurs tirées d'une simulation sur les silhouettes
+// réelles des burgers, pour 1 à 6 burgers : au repos, deux burgers restent écartés d'au moins 10 % de W ; pendant
+// la rotation, ils ne se touchent jamais.
 const VIEW = 0.58; // planche vue de biais (1 = vue du dessus)
-const PLATE = 0.92; // rayon de la planche
-const FRONT = 0.504; // pied du burger mis en avant, sous le centre de la planche
+const PLATE = 1; // rayon de la planche
+const FRONT = 0.46; // pied du burger mis en avant, sous le centre de la planche (du bois reste visible devant lui)
 const DEPTH = 0.35; // plus un burger est au fond, plus il est petit
 const FRAME_H = 0.825; // hauteur du cadre d'un burger (largeur 1)
 // arc : demi-ouverture de l'arc du fond (degrés) ; bulge : écart sur le côté du trajet vers l'avant ;
 // back : taille des burgers du fond ; box : encombrement (repos et rotation) autour du centre de la planche.
 const LAYOUT = {
-  1: { arc: 0, bulge: 0, back: 0.3, box: [-0.492, 0.5, -0.217, 0.5] },
-  2: { arc: 0, bulge: 0.4, back: 0.34, box: [-0.742, 0.75, -0.675, 0.5] },
-  3: { arc: 40, bulge: 0.15, back: 0.38, box: [-0.733, 0.742, -0.692, 0.5] },
-  4: { arc: 50, bulge: 0.05, back: 0.34, box: [-0.733, 0.742, -0.658, 0.5] },
-  5: { arc: 55, bulge: 0.1, back: 0.28, box: [-0.767, 0.775, -0.625, 0.5] },
-  6: { arc: 75, bulge: 0, back: 0.27, box: [-0.867, 0.875, -0.608, 0.5] },
+  1: { arc: 0, bulge: 0, back: 0.3, box: [-0.492, 0.5, -0.258, 0.458] },
+  2: { arc: 0, bulge: 0.4, back: 0.34, box: [-0.742, 0.75, -0.642, 0.458] },
+  3: { arc: 50, bulge: 0.15, back: 0.42, box: [-0.75, 0.758, -0.667, 0.458] },
+  4: { arc: 55, bulge: 0.05, back: 0.34, box: [-0.725, 0.733, -0.633, 0.458] },
+  5: { arc: 55, bulge: 0.05, back: 0.28, box: [-0.733, 0.742, -0.617, 0.458] },
+  6: { arc: 70, bulge: 0, back: 0.26, box: [-0.825, 0.833, -0.617, 0.458] },
 };
 const rad = (d) => (d * Math.PI) / 180;
 // Places : 0 = devant ; 1 = au fond à droite (le suivant) ; … ; n-1 = au fond à gauche.
@@ -81,7 +76,7 @@ function slotsFor(n) {
   const s1 = Math.sin(rad(angles[0]));
   for (const th of angles) {
     const s = l.back * (1 + DEPTH * (Math.sin(rad(th)) - s1));
-    const rho = PLATE - 0.37 * s - 0.05; // le pied du burger reste bien sur la planche
+    const rho = PLATE - 0.05 - 0.76 * s; // tout le burger reste sur la planche, son arrière compris
     slots.push({ x: rho * Math.cos(rad(th)), y: VIEW * rho * Math.sin(rad(th)), s, dim: 1, th, rho });
   }
   return slots;
@@ -124,7 +119,6 @@ export function plancheHtml(burgers, { actions, admin = false, heading = '' }) {
   const intro = !introPlayed && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   return `<section class="planche${intro ? ' is-intro' : ''}${n > 1 ? ' is-multi' : ''}" id="top" data-planche aria-roledescription="carrousel" aria-label="Nos burgers du moment">
     ${heading ? `<h1 class="sr-only">${esc(heading)}</h1>` : ''}
-    <div class="planche__bokeh" aria-hidden="true">${BOKEH.map(([x, y, s, c, o, d]) => `<span data-depth="${d}" style="--x:${x}%;--y:${y}%;--s:${s}vmin;--c:${c};--o:${o}"></span>`).join('')}</div>
     <div class="planche__copy" data-copy aria-live="polite">
       <p class="planche__label" data-part="label">${esc(labelOf(b0, list))}</p>
       <h2 class="planche__title" data-part="title">${titleHtml(b0)}</h2>
@@ -135,18 +129,19 @@ export function plancheHtml(burgers, { actions, admin = false, heading = '' }) {
     <div class="planche__stage" data-stage>
       <div class="planche__wheel" aria-hidden="true"><div class="planche__disc">
         <div class="planche__base"></div>
-        <div class="planche__wood" data-wood><img src="/photos/planche.webp" srcset="/photos/planche-800.webp 800w, /photos/planche.webp 1400w" sizes="(max-aspect-ratio: 4/5) 130vw, min(50vw, 1100px)" width="1400" height="1400" alt="" draggable="false" fetchpriority="high" decoding="async"></div>
+        <div class="planche__wood" data-wood><img src="/photos/planche-bois.webp" srcset="/photos/planche-bois-800.webp 800w, /photos/planche-bois.webp 1400w" sizes="(max-aspect-ratio: 4/5) 130vw, min(50vw, 1100px)" width="1400" height="1400" alt="" draggable="false" fetchpriority="high" decoding="async"></div>
+        <div class="planche__far"><div class="planche__wood" data-wood><img src="/photos/planche-bois-flou.webp" width="600" height="600" alt="" draggable="false" decoding="async"></div></div>
         <div class="planche__light"></div>
       </div></div>
       <div class="planche__burgers" aria-hidden="true">
-        ${list.map((b, i) => `<div class="pburger${i === 0 ? ' is-active' : ''}" data-burger="${i}" style="--tilt:${TILTS[i % TILTS.length]}deg">
+        ${list.map((b, i) => `<div class="pburger${i === 0 ? ' is-active' : ''}" data-burger="${i}">
           <div class="pburger__inner"><img class="pburger__photo" src="${esc(safeImage(b.image))}" alt="" draggable="false" decoding="async"${i === 0 ? ' fetchpriority="high"' : ''}></div>
           <span class="pburger__hit"></span>
         </div>`).join('')}
       </div>
       ${n > 1 ? `<div class="planche__controls" data-controls>
         <button type="button" class="planche__nav planche__nav--prev" data-planche-nav="-1" aria-label="Burger précédent">${icon('left', 18)}</button>
-        <p class="planche__counter" aria-hidden="true"><span class="planche__now" data-planche-count><span class="roll">01</span></span><span class="planche__total">&nbsp;/&nbsp;${String(n).padStart(2, '0')}</span></p>
+        <div class="planche__steps">${list.map((b, i) => `<button type="button" class="planche__step${i === 0 ? ' is-on' : ''}" data-planche-go="${i}" aria-label="${esc(`Burger ${i + 1} sur ${n} : ${b.name}`)}"${i === 0 ? ' aria-current="true"' : ''}><i><b></b></i></button>`).join('')}</div>
         <button type="button" class="planche__nav planche__nav--next" data-planche-nav="1" aria-label="Burger suivant">${icon('right', 18)}</button>
         <p class="planche__hint"><span class="mouse">Glissez ou cliquez un burger</span><span class="touch">Glissez pour tourner la planche</span></p>
       </div>` : ''}
@@ -169,7 +164,7 @@ function loadImage(src) {
  * « Cuisson » d'un burger : ombre de contact sur le bois (version nette) ou version en retrait, floue et
  * assombrie. Pendant la rotation, seules la position et l'opacité changent : l'animation reste fluide.
  */
-function bake(img, W, kind) {
+function bake(img, W, kind, blur = 0) {
   const H = Math.round(W * 0.825);
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(W * 1.3);
@@ -199,8 +194,8 @@ function bake(img, W, kind) {
   // Lumière venant d'en haut à gauche : ombre portée douce décalée, occlusion large, contact serré sous le pain.
   // Les ombres suivent la largeur du pain (cadrage commun : BUN_RATIO de la largeur de l'image).
   const bw = dw * BUN_RATIO;
-  blob(bw * 0.72, bw * 0.18, [[0, 'rgba(12,6,2,.55)'], [0.45, 'rgba(12,6,2,.28)'], [1, 'rgba(12,6,2,0)']], bw * 0.072, bw * 0.042);
-  blob(bw * 0.65, bw * 0.084, [[0, 'rgba(8,4,1,.62)'], [0.6, 'rgba(8,4,1,.3)'], [1, 'rgba(8,4,1,0)']]);
+  blob(bw * 0.74, bw * 0.19, [[0, 'rgba(12,6,2,.62)'], [0.45, 'rgba(12,6,2,.32)'], [1, 'rgba(12,6,2,0)']], bw * 0.072, bw * 0.042);
+  blob(bw * 0.66, bw * 0.088, [[0, 'rgba(8,4,1,.7)'], [0.6, 'rgba(8,4,1,.34)'], [1, 'rgba(8,4,1,0)']]);
   blob(bw * 0.54, bw * 0.041, [[0, 'rgba(0,0,0,.9)'], [0.7, 'rgba(0,0,0,.55)'], [1, 'rgba(0,0,0,0)']], 0, -bw * 0.0036);
   let source = img;
   if (kind === 'dim') {
@@ -212,14 +207,15 @@ function bake(img, W, kind) {
   }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  // Au fond, hors de la zone nette : léger flou de profondeur (ignoré là où le navigateur ne le sait pas faire).
-  if (kind === 'dim') ctx.filter = `blur(${Math.max(0.5, W / 520).toFixed(2)}px)`;
+  // Au fond, hors de la zone nette : flou de profondeur, comme le bois du fond (ignoré là où le navigateur ne le sait
+  // pas faire).
+  if (kind === 'dim' && blur > 0) ctx.filter = `blur(${blur.toFixed(2)}px)`;
   ctx.drawImage(source, dx, dy, dw, dh);
   ctx.filter = 'none';
   if (kind === 'dim') {
     // Plus loin de la lumière : plus sombre, un peu plus chaud (la salle).
     ctx.globalCompositeOperation = 'source-atop';
-    ctx.fillStyle = 'rgba(14,7,2,.4)';
+    ctx.fillStyle = 'rgba(14,7,2,.32)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
   return canvas;
@@ -245,15 +241,13 @@ export function mountPlanche(section, { burgers, actions }) {
   const on = (target, type, fn, opts = {}) => target.addEventListener(type, fn, { ...opts, signal: ac.signal });
   const $ = (sel) => section.querySelector(sel);
   const stage = $('[data-stage]');
-  const wood = $('[data-wood]');
+  const woods = [...section.querySelectorAll('[data-wood]')];
   const els = [...section.querySelectorAll('[data-burger]')];
-  const tilts = els.map((el) => parseFloat(el.style.getPropertyValue('--tilt')) || 0);
   const part = (name) => $(`[data-part="${name}"]`);
   const copyParts = ['label', 'title', 'desc', 'tags', 'actions'].map(part);
   const controls = $('[data-controls]');
-  const countEl = $('[data-planche-count]');
+  const steps = [...section.querySelectorAll('[data-planche-go]')];
   const wheel = $('.planche__wheel');
-  const bokeh = [...section.querySelectorAll('.planche__bokeh span')];
   let anims = [];
   const images = [];
 
@@ -280,13 +274,14 @@ export function mountPlanche(section, { burgers, actions }) {
   function render(at) {
     st.at = at;
     if (!geo.W) return;
-    wood.style.transform = `rotate(${(at * WOOD_STEP).toFixed(3)}deg)`;
+    const turn = `rotate(${(at * WOOD_STEP).toFixed(3)}deg)`;
+    woods.forEach((w) => { w.style.transform = turn; });
     const H = geo.W * FRAME_H;
     els.forEach((el, i) => {
       const p = placeAt(mod(i - at, N));
       const x = geo.cx + p.x * geo.W - geo.W / 2;
       const y = geo.cy + p.y * geo.W - H;
-      el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) rotate(${tilts[i]}deg) scale(${p.s.toFixed(4)})`;
+      el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${p.s.toFixed(4)})`;
       el.style.zIndex = String(500 + Math.round(p.y * 200));
       el.style.setProperty('--dim', p.dim.toFixed(3));
     });
@@ -318,10 +313,11 @@ export function mountPlanche(section, { burgers, actions }) {
       W = Math.min((aw - 16) / (x1 - x0), ah / (top + bottom), (aw * 1.3) / (2 * PLATE), 460);
       geo.cx = left + aw / 2 - ((x0 + x1) / 2) * W;
     } else {
-      // Ordinateur : la planche entière, à droite du texte.
+      // Ordinateur : la planche entière, à droite du texte. Elle peut mordre sur la marge de droite (jamais sur le
+      // texte ni hors de l'écran) ; les burgers, eux, restent dans la colonne du contenu.
       top = Math.max(-y0, VIEW * PLATE + 0.02); bottom = Math.max(foot, VIEW * PLATE + 0.09);
-      W = Math.min(aw / Math.max(x1 - x0, 2 * PLATE), ah / (top + bottom), 560);
-      geo.cx = left + aw / 2;
+      W = Math.min(aw / (PLATE + x1), (r.width - 16 - left) / (2 * PLATE), ah / (top + bottom), 560);
+      geo.cx = clamp(left + aw / 2, left + PLATE * W, Math.min(right - x1 * W, r.width - 16 - PLATE * W));
     }
     W = Math.max(60, W);
     geo.W = W;
@@ -416,20 +412,20 @@ export function mountPlanche(section, { burgers, actions }) {
       animateIn();
     }, 290);
   }
-  function updateCounter(dir = 1) {
-    if (!countEl) return;
-    const old = countEl.querySelector('.roll:not(.is-out)');
-    const el = document.createElement('span');
-    el.className = 'roll';
-    el.textContent = String(st.index + 1).padStart(2, '0');
-    countEl.append(el);
-    if (!old) return;
-    if (reduced) { old.remove(); return; }
-    old.classList.add('is-out');
-    const up = dir >= 0 ? -1 : 1;
-    const opts = { duration: 450, easing: 'cubic-bezier(.65,0,.35,1)' };
-    old.animate([{ transform: 'none' }, { transform: `translateY(${up * 100}%)` }], { ...opts, fill: 'forwards' }).onfinish = () => old.remove();
-    el.animate([{ transform: `translateY(${-up * 100}%)` }, { transform: 'none' }], opts);
+  // Segments sous la planche : celui du burger affiché est allumé ; pendant le défilement automatique, il se
+  // remplit jusqu'au passage au suivant.
+  let fill = null;
+  function updateSteps() {
+    steps.forEach((el, i) => {
+      el.classList.toggle('is-on', i === st.index);
+      if (i === st.index) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
+    });
+  }
+  function startFill() {
+    fill?.cancel();
+    fill = null;
+    const bar = steps[st.index]?.querySelector('b');
+    if (bar && !reduced) fill = bar.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: AUTOPLAY_DELAY, easing: 'linear' });
   }
 
   // --- Rotation : cumulée, jamais remise à zéro ---
@@ -445,7 +441,8 @@ export function mountPlanche(section, { burgers, actions }) {
     const ms = reduced ? 1 : options.duration || DURATION * (steps > 1 ? 1 + 0.35 * (steps - 1) : 1);
     applyStates();
     // Le texte change à l'image suivante : la rotation démarre d'abord, sans attendre ce travail.
-    requestAnimationFrame(() => { if (st.alive) { updateText(); updateCounter(dir); } });
+    updateSteps();
+    requestAnimationFrame(() => { if (st.alive) updateText(); });
     animateTo(st.pos, ms, () => {
       st.busy = false;
       schedule();
@@ -470,11 +467,12 @@ export function mountPlanche(section, { burgers, actions }) {
   });
 
   // --- Défilement automatique doux : s'arrête dès que le visiteur touche à la planche ---
-  function stopAutoplay() { clearTimeout(st.timer); st.timer = 0; }
+  function stopAutoplay() { clearTimeout(st.timer); st.timer = 0; fill?.cancel(); fill = null; }
   function schedule() {
     stopAutoplay();
     if (N < 2 || st.stopped || reduced || document.hidden || !st.visible || st.hover || section.matches(':focus-within')) return;
     st.timer = setTimeout(() => { if (!goTo(st.index + 1, 1)) schedule(); }, AUTOPLAY_DELAY);
+    startFill();
   }
 
   // --- Coup de pouce discret : une main montre qu'on peut faire tourner la planche ---
@@ -529,24 +527,12 @@ export function mountPlanche(section, { burgers, actions }) {
       const img = images[i];
       if (!img) return;
       const sharp = bake(img, W, 'sharp');
-      const dim = bake(img, Math.round(W * 0.5), 'dim');
+      // Flou voulu à l'écran : environ 1,4 px CSS sur un burger du fond (taille moyenne L.back).
+      const dimW = Math.round(W * 0.5);
+      const dim = bake(img, dimW, 'dim', (1.4 * dimW) / (css * Math.max(0.2, L.back)));
       if (sharp && dim) el.querySelector('.pburger__inner').replaceChildren(sharp, dim);
     });
   }
-
-  // --- Ambiance : lumières floues en légère parallaxe (souris seulement) ---
-  const px = { tx: 0, ty: 0, x: 0, y: 0, raf: 0 };
-  function tick() {
-    px.raf = 0;
-    px.x += (px.tx - px.x) * 0.08;
-    px.y += (px.ty - px.y) * 0.08;
-    for (const s of bokeh) {
-      const amp = 6 + parseFloat(s.dataset.depth) * 30;
-      s.style.transform = `translate3d(${(-px.x * amp).toFixed(2)}px, ${(-px.y * amp).toFixed(2)}px, 0)`;
-    }
-    if (Math.abs(px.tx - px.x) > 0.001 || Math.abs(px.ty - px.y) > 0.001) startParallax();
-  }
-  function startParallax() { if (!px.raf && !document.hidden && !reduced && st.alive) px.raf = requestAnimationFrame(tick); }
 
   // --- Interactions ---
   // Glisser d'environ la largeur du burger de devant fait passer au suivant (vers la gauche) ou au précédent.
@@ -558,12 +544,6 @@ export function mountPlanche(section, { burgers, actions }) {
     st.drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, moved: false, target: e.target, samples: [{ x: e.clientX, t: performance.now() }] };
   });
   on(section, 'pointermove', (e) => {
-    if (e.pointerType === 'mouse') {
-      const r = section.getBoundingClientRect();
-      px.tx = clamp(((e.clientX - r.left) / r.width - 0.5) * 2, -1, 1);
-      px.ty = clamp(((e.clientY - r.top) / r.height - 0.5) * 2, -1, 1);
-      startParallax();
-    }
     const d = st.drag;
     if (!d || e.pointerId !== d.id) return;
     d.dx = e.clientX - d.x0;
@@ -614,7 +594,9 @@ export function mountPlanche(section, { burgers, actions }) {
   on(section, 'lostpointercapture', (e) => { if (e.target === section && st.drag?.moved && e.pointerId === st.drag.id) release(e); });
   on(section, 'click', (e) => {
     const nav = e.target.closest('[data-planche-nav]');
-    if (nav) { const dir = Number(nav.dataset.plancheNav); userGo(st.index + dir, dir); }
+    if (nav) { const dir = Number(nav.dataset.plancheNav); userGo(st.index + dir, dir); return; }
+    const step = e.target.closest('[data-planche-go]');
+    if (step) userGo(Number(step.dataset.plancheGo));
   });
   // Balayage horizontal du pavé tactile (le défilement vertical de la page n'est jamais bloqué).
   let lastWheel = 0;
@@ -634,7 +616,7 @@ export function mountPlanche(section, { burgers, actions }) {
     else if (e.key === 'ArrowLeft') { e.preventDefault(); userGo(st.index - 1, -1); }
   });
   on(section, 'pointerenter', (e) => { if (e.pointerType === 'mouse') { st.hover = true; stopAutoplay(); } });
-  on(section, 'pointerleave', (e) => { if (e.pointerType === 'mouse') { st.hover = false; px.tx = 0; px.ty = 0; startParallax(); schedule(); } });
+  on(section, 'pointerleave', (e) => { if (e.pointerType === 'mouse') { st.hover = false; schedule(); } });
   on(section, 'focusin', stopAutoplay);
   on(section, 'focusout', () => setTimeout(schedule, 0));
   on(document, 'visibilitychange', () => (document.hidden ? stopAutoplay() : schedule()));
@@ -661,11 +643,10 @@ export function mountPlanche(section, { burgers, actions }) {
   async function start() {
     const loading = list.map(async (b, i) => { images[i] = await loadImage(safeImage(b.image)); });
     const intro = section.classList.contains('is-intro');
-    await Promise.race([Promise.all([loading[0], loadImage(wheel.querySelector('img').currentSrc || '/photos/planche.webp')]), wait(1600)]);
+    await Promise.race([Promise.all([loading[0], loadImage(wheel.querySelector('img').currentSrc || '/photos/planche-bois.webp')]), wait(1600)]);
     if (!st.alive) return;
     bakeAll(true);
     Promise.all(loading).then(() => st.alive && bakeAll(true));
-    updateCounter(1);
     if (!intro) {
       render(0);
       applyStates();
@@ -715,7 +696,6 @@ export function mountPlanche(section, { burgers, actions }) {
     clearTimeout(resizeTimer);
     endHint(false);
     stopTween();
-    cancelAnimationFrame(px.raf);
     anims.forEach((a) => a.cancel());
   };
 }

@@ -349,19 +349,17 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 .live.is-soon .live__dot::after { border-color: var(--gold); }
 
 /* ---------- 11 bis. Accueil : la planche des burgers ---------- */
-/* Planche ronde en chêne (photo) vue de biais, qui tourne ; burgers détourés debout dessus (6 au plus), texte à gauche.
-   Le burger mis en avant est devant, en grand, sur le bord avant de la planche ; les autres attendent au fond, plus
-   petits et dans l'ombre, sans jamais se toucher. Tailles et places : calculées par planche.js (LAYOUT) selon la
-   place de la scène ; --shape, --stage-top et --stage-bottom lui disent comment occuper l'écran. */
+/* Planche ronde en bois huilé vue de biais, sous une lumière de studio, qui tourne ; burgers détourés debout dessus
+   (6 au plus), texte à gauche. Le burger mis en avant est devant, en grand ; les autres attendent au fond, plus
+   petits et flous (profondeur de champ), sans jamais se toucher. Tailles et places : calculées par planche.js
+   (LAYOUT) selon la place de la scène ; --shape, --stage-top et --stage-bottom lui disent comment occuper l'écran. */
 .planche {
   --shape: landscape; --stage-top: 40; --stage-bottom: 44;
   --pad: max(var(--gutter), min(calc((100vw - 1240px) / 2), 8vw));
   --copy-w: min(480px, max(300px, 33vw));
   position: relative; isolation: isolate; overflow: hidden;
   height: calc(100svh - var(--topbar) - 38px); min-height: 560px; max-height: 1100px;
-  background:
-    radial-gradient(60% 55% at 70% 48%, rgba(232, 189, 74, .11), transparent 70%),
-    radial-gradient(120% 95% at 30% 40%, var(--night-3) 0%, var(--night) 66%);
+  background: radial-gradient(120% 95% at 30% 40%, var(--night-3) 0%, var(--night) 66%);
   color: var(--surface);
   touch-action: pan-y pinch-zoom;
   -webkit-tap-highlight-color: transparent;
@@ -369,31 +367,42 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 .planche.is-multi { cursor: grab; }
 .planche.is-dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; }
 .planche.is-intro .planche__wheel, .planche.is-intro .planche__burgers, .planche.is-intro .planche__copy, .planche.is-intro .planche__controls { opacity: 0; }
-.planche__bokeh { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
-.planche__bokeh span { position: absolute; left: var(--x); top: var(--y); width: var(--s); height: var(--s); border-radius: 50%; background: radial-gradient(circle, rgba(var(--c), var(--o)) 0%, rgba(var(--c), calc(var(--o) * .45)) 38%, rgba(var(--c), 0) 70%); will-change: transform; }
 
 .planche__stage { position: absolute; inset: 0; }
 .planche__wheel { position: absolute; z-index: 1; pointer-events: none; transition: opacity .7s ease; }
+/* Lumière de studio : un halo chaud tombe d'en haut sur la planche et s'éteint dans la salle. */
+.planche__wheel::before {
+  content: ""; position: absolute; left: -60%; right: -60%; top: -75%; bottom: -35%; pointer-events: none;
+  background:
+    radial-gradient(closest-side at 50% 52%, rgba(255, 196, 120, .16), rgba(255, 196, 120, .07) 45%, transparent 100%),
+    radial-gradient(28% 40% at 50% 8%, rgba(255, 226, 180, .06), transparent 100%);
+}
 /* Tout le disque est aplati (vue de biais) ; la planche tourne dedans. */
 .planche__disc { position: absolute; inset: 0; transform: scaleY(.58); }
-/* Épaisseur de la planche (chant visible devant) et ombre portée sur la table. */
+/* Épaisseur de la planche (chant en bois, plus sombre sur les côtés qui fuient la lumière) et ombre sur la table. */
 .planche__base {
   position: absolute; inset: 0; border-radius: 50%;
   transform: translateY(calc(var(--W, 300px) * .1));
-  background: radial-gradient(farthest-side at 50% 40%, #5a3a22 0%, #3d2615 70%, #24160c 100%);
-  box-shadow: 0 calc(var(--W, 300px) * .06) calc(var(--W, 300px) * .08) rgba(0, 0, 0, .6), 0 calc(var(--W, 300px) * .22) calc(var(--W, 300px) * .4) rgba(0, 0, 0, .5);
+  background:
+    linear-gradient(90deg, rgba(8, 4, 2, .7), rgba(8, 4, 2, .18) 28%, rgba(8, 4, 2, .08) 50%, rgba(8, 4, 2, .18) 72%, rgba(8, 4, 2, .7)),
+    linear-gradient(rgba(30, 16, 8, .42), rgba(30, 16, 8, .42)),
+    url(/photos/planche-bois-800.webp) center / 100% 100%;
+  box-shadow: 0 calc(var(--W, 300px) * .05) calc(var(--W, 300px) * .06) rgba(0, 0, 0, .65), 0 calc(var(--W, 300px) * .2) calc(var(--W, 300px) * .45) rgba(0, 0, 0, .55);
 }
 .planche__wood { position: absolute; inset: 0; border-radius: 50%; will-change: transform; }
 .planche__wood img { width: 100%; height: 100%; max-width: none; border-radius: 50%; user-select: none; -webkit-user-drag: none; }
-/* Lumière de salle fixe : reflet doux en haut à gauche, bord qui accroche la lumière, fond de la planche plus sombre. */
+/* Profondeur de champ : le fond de la planche passe peu à peu dans le flou, comme sur une photo culinaire. */
+.planche__far { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; -webkit-mask-image: linear-gradient(180deg, #000 18%, transparent 52%); mask-image: linear-gradient(180deg, #000 18%, transparent 52%); }
+/* Lumière fixe (elle ne tourne pas avec le bois) : flaque de lumière au centre, reflet d'huile doux, bord avant qui
+   accroche la lumière, fond de la planche et bords plus sombres. */
 .planche__light {
   position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
   background:
-    radial-gradient(42% 36% at 38% 34%, rgba(255, 222, 170, .14), transparent 72%),
-    radial-gradient(circle at 50% 58%, transparent 58%, rgba(0, 0, 0, .26) 100%),
-    linear-gradient(180deg, rgba(0, 0, 0, .2), transparent 45%),
-    linear-gradient(135deg, rgba(255, 224, 180, .05), transparent 45%, rgba(0, 0, 0, .2));
-  box-shadow: inset .22vmin .3vmin .25vmin rgba(255, 214, 160, .2), inset .6vmin .8vmin 1.4vmin rgba(255, 214, 150, .07), inset -.4vmin -.6vmin 1vmin rgba(0, 0, 0, .4);
+    radial-gradient(46% 40% at 50% 46%, rgba(255, 214, 160, .13), transparent 75%),
+    radial-gradient(22% 14% at 40% 30%, rgba(255, 236, 205, .08), transparent 100%),
+    radial-gradient(circle at 50% 56%, transparent 56%, rgba(0, 0, 0, .3) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, .28), transparent 48%);
+  box-shadow: inset 0 calc(var(--W, 300px) * -.012) calc(var(--W, 300px) * .008) rgba(255, 214, 160, .18), inset 0 calc(var(--W, 300px) * .02) calc(var(--W, 300px) * .04) rgba(0, 0, 0, .35);
 }
 /* Les burgers : placés image par image par planche.js (position, taille, profondeur, ombre). */
 .planche__burgers { position: absolute; inset: 0; z-index: 2; isolation: isolate; pointer-events: none; transition: opacity .7s ease; }
@@ -458,10 +467,14 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
 .planche__nav { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 1px solid rgba(255, 250, 243, .22); border-radius: 50%; background: rgba(19, 17, 15, .86); color: var(--surface); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); transition: background-color .2s, border-color .2s, color .2s, transform .2s; }
 .planche__nav:hover { background: var(--gold); border-color: var(--gold); color: var(--ink); }
 .planche__nav:active { transform: scale(.94); }
-.planche__counter { display: flex; align-items: center; margin: 0 4px; font: 500 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-.planche__now { position: relative; display: inline-block; width: 2ch; height: 1.25em; overflow: hidden; color: var(--gold); }
-.planche__now .roll { position: absolute; left: 0; top: 0; line-height: 1.25em; }
-.planche__total { color: var(--muted-light); }
+/* Un segment par burger : celui affiché est doré (il se remplit pendant le défilement automatique) ; un clic y va. */
+.planche__steps { display: flex; align-items: center; gap: 2px; margin: 0 4px; }
+.planche__step { display: grid; place-items: center; width: 34px; height: 36px; padding: 0 3px; border: 0; background: none; cursor: pointer; }
+.planche__step i { position: relative; display: block; width: 100%; height: 3px; overflow: hidden; border-radius: 3px; background: rgba(255, 250, 243, .2); transition: background-color .2s; }
+.planche__step b { position: absolute; inset: 0; border-radius: inherit; background: var(--gold); transform: scaleX(0); transform-origin: 0 50%; }
+.planche__step.is-on b { transform: none; }
+.planche__step:hover i { background: rgba(255, 250, 243, .42); }
+.planche__step:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; border-radius: 8px; }
 .planche__hint { margin-left: 6px; color: var(--muted-light); font-size: 12px; letter-spacing: .04em; }
 .planche__hint .touch { display: none; }
 @media (hover: none) { .planche__hint .mouse { display: none; } .planche__hint .touch { display: inline; } }
@@ -479,9 +492,9 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
   }
   .planche__copy { position: relative; left: auto; top: auto; width: auto; padding: clamp(20px, 4vw, 36px) var(--pad) 0; transform: none; }
   .planche__stage { position: relative; inset: auto; flex: 1 1 0; min-height: 0; }
-  .planche__controls { left: 10px; right: 10px; bottom: 6px; justify-content: space-between; align-items: flex-end; gap: 0; pointer-events: none; }
+  .planche__controls { left: 10px; right: 10px; bottom: 6px; justify-content: space-between; gap: 0; pointer-events: none; }
   .planche__controls > * { pointer-events: auto; }
-  .planche__counter { margin: 0 0 4px; }
+  .planche__step { width: 30px; }
   .planche__nav { width: 44px; height: 44px; background: rgba(19, 17, 15, .72); }
   .planche__label { margin-bottom: 10px; }
   .planche__title { margin-bottom: 12px; }
@@ -515,7 +528,8 @@ input:focus-visible + .switch { outline: 3px solid var(--gold-2); outline-offset
   .planche__label { margin-bottom: 6px; }
   .planche__title { margin-bottom: 8px; }
   .planche__main { font-size: calc(clamp(40px, 12vw, 64px) * var(--fit, 1)); }
-  .planche__desc { -webkit-line-clamp: 1; margin-bottom: 8px; }
+  /* La description reste entière (jamais coupée par « … ») : un peu plus petite, sur deux ou trois lignes. */
+  .planche__desc { -webkit-line-clamp: 3; margin-bottom: 8px; font-size: 14px; line-height: 1.42; }
   .planche__tags { display: none; }
   /* « le p'tit » et le grand nom sur la même ligne quand ils tiennent. */
   .planche__title > [aria-hidden] { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .3em; }
@@ -1500,7 +1514,7 @@ details.doc[open] > summary.card__head { margin-bottom: 18px; }
 .board-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
 .bslot { position: relative; display: grid; grid-template-rows: auto 1fr auto; gap: 10px; min-height: 250px; padding: 12px; border: 1px solid var(--line); border-radius: 18px; background: var(--tint); }
 .bslot__num { position: absolute; z-index: 2; top: 10px; left: 10px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--ink); color: var(--gold); font: 400 17px/1 var(--poster); }
-.bslot__img, .bgal__img { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 12px; background: radial-gradient(circle at 50% 120%, rgba(232, 189, 74, .16), transparent 60%), url(/photos/planche-800.webp) center 62% / 150% auto, var(--night-2); }
+.bslot__img, .bgal__img { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 12px; background: radial-gradient(circle at 50% 120%, rgba(232, 189, 74, .16), transparent 60%), url(/photos/planche-bois-800.webp) center 62% / 150% auto, var(--night-2); }
 .bslot__img img, .bgal__img img { width: 82%; height: 82%; object-fit: contain; object-position: center bottom; filter: drop-shadow(0 10px 8px rgba(0, 0, 0, .55)); }
 .bslot__name, .bgal__name { display: grid; gap: 2px; line-height: 1.25; }
 .bslot__name strong, .bgal__name strong { font-size: 16px; }
@@ -1547,7 +1561,7 @@ details.doc[open] > summary.card__head { margin-bottom: 18px; }
 .beditor__tips { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: 14px; }
 .beditor__tips li::before { content: "✓ "; color: var(--ok); font-weight: 800; }
 .beditor__stage { position: relative; display: grid; place-items: center; min-height: 260px; padding: 12px; overflow: hidden; border-radius: 18px; background: var(--night-2); user-select: none; }
-.beditor__stage[data-bg="wood"] { background: radial-gradient(circle at 50% 110%, rgba(232, 189, 74, .12), transparent 55%), url(/photos/planche.webp) center / cover, var(--night-2); }
+.beditor__stage[data-bg="wood"] { background: radial-gradient(circle at 50% 110%, rgba(232, 189, 74, .12), transparent 55%), url(/photos/planche-bois.webp) center / cover, var(--night-2); }
 .beditor__stage[data-bg="checker"] { background: repeating-conic-gradient(#d9d2c6 0 25%, #fffaf3 0 50%) 0 0 / 22px 22px; }
 .beditor__canvas { display: block; max-width: 100%; max-height: min(58vh, 560px); width: auto; height: auto; touch-action: none; cursor: none; }
 .beditor__brush { position: absolute; top: 0; left: 0; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); pointer-events: none; }
@@ -1563,7 +1577,7 @@ details.doc[open] > summary.card__head { margin-bottom: 18px; }
 .beditor__info { grid-template-columns: minmax(0, 300px) minmax(0, 1fr); align-items: start; gap: 22px; }
 .beditor__info--solo { padding: 0 22px 22px; display: grid; }
 .beditor__preview { position: sticky; top: 80px; }
-.beditor__plate { display: grid; place-items: center; aspect-ratio: 1; padding: 14%; border-radius: 50%; background: url(/photos/planche-800.webp) center / cover; box-shadow: 0 14px 30px rgba(0, 0, 0, .35), inset 0 0 0 1px rgba(255, 220, 170, .2); }
+.beditor__plate { display: grid; place-items: center; aspect-ratio: 1; padding: 14%; border-radius: 50%; background: url(/photos/planche-bois-800.webp) center / cover; box-shadow: 0 14px 30px rgba(0, 0, 0, .35), inset 0 0 0 1px rgba(255, 220, 170, .2); }
 .beditor__plate img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 12px 10px rgba(0, 0, 0, .6)); }
 .beditor__fields { margin-bottom: 12px; }
 .beditor__tags { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
