@@ -641,7 +641,7 @@ r = await guest('/api/content');
 check('photo du resto remplacée', r.data.photos.restoMain.startsWith('/media/'));
 await admin(`/api/admin/photo?slot=${encodeURIComponent('site:restoMain')}`, { method: 'DELETE' });
 r = await guest('/api/content');
-check('photo du resto rétablie', r.data.photos.restoMain === '/photos/terrasse.webp');
+check('photo du resto rétablie', r.data.photos.restoMain === '/photos/resto-terrasse.webp');
 r = await admin('/api/admin/photo', { method: 'POST', body: photoForm('slide:new', { title: 'Burger de recette' }) });
 check('nouveau burger de la semaine', r.status === 201);
 r = await guest('/api/content');

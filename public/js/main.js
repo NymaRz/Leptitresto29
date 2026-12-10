@@ -36,7 +36,7 @@ function storedBasketCount() {
   } catch { return 0; }
 }
 
-function header() {
+function header(path) {
   const c = state.content;
   const s = state.services;
   const [href, label] = accountLink();
@@ -53,10 +53,10 @@ function header() {
   <header class="topbar"><div class="wrap topbar__in">
     <a class="brand" href="/" aria-label="${esc(c.restaurantName)}, accueil"><img src="/brand/logo-rond.webp" alt="" width="44" height="44"><span class="brand__name">${esc(c.restaurantName)}<small>${esc(c.town)}</small></span></a>
     <nav class="topnav" aria-label="Navigation principale">
-      <a href="/#carte">La carte</a>
-      ${s.reservations.enabled ? '<a href="/#reserver">Réserver</a>' : ''}
-      <a href="/exposition">Exposition</a>
-      <a href="/#resto">Le resto</a>
+      <a href="/#carte" data-spy="carte">La carte</a>
+      ${s.reservations.enabled ? '<a href="/#reserver" data-spy="reserver">Réserver</a>' : ''}
+      <a href="/#resto" data-spy="resto">Le resto</a>
+      <a href="/exposition" ${path === '/exposition' ? 'aria-current="page"' : ''}>Exposition</a>
     </nav>
     <div class="topbar__actions">
       ${showAccount() ? `<a class="icon-link" href="${href}" aria-label="${label}" title="${label}">${icon('user', 20)}</a>` : ''}
@@ -77,13 +77,18 @@ function tabbar(path) {
   const [href] = accountLink();
   const tel = (state.content.phone || '').replace(/[^\d+]/g, '');
   return `<nav class="tabbar" aria-label="Raccourcis">
-    <a href="/#carte">${icon('book')}<span>Carte</span></a>
-    ${s.clickCollect.enabled ? `<a href="/#commander">${icon('bag')}<span>Commander</span></a>` : ''}
-    ${callTab() ? `<a class="tabbar__call" href="tel:${esc(tel)}" aria-label="Appeler le ${esc(state.content.phone)}">${icon('phone')}<span>Appeler</span></a>` : ''}
-    ${s.reservations.enabled ? `<a href="/#reserver">${icon('calendar')}<span>Réserver</span></a>` : ''}
-    <a href="/exposition" ${path === '/exposition' ? 'aria-current="page"' : ''}>${icon('image')}<span>Expo</span></a>
-    ${showAccount() ? `<a href="${href}" ${path === href ? 'aria-current="page"' : ''}>${icon('user')}<span>Compte</span></a>` : `<a href="/#resto">${icon('clock')}<span>Horaires</span></a>`}
+    <a href="/#carte" data-spy="carte">${icon('book', 22)}<span>Carte</span></a>
+    ${s.clickCollect.enabled ? `<a href="/#commander" data-spy="commander">${icon('bag', 22)}<span>Commander</span></a>` : ''}
+    ${callTab() ? `<a class="tabbar__call" href="tel:${esc(tel)}" aria-label="Appeler le ${esc(state.content.phone)}">${icon('phone', 22)}<span>Appeler</span></a>` : ''}
+    ${s.reservations.enabled ? `<a href="/#reserver" data-spy="reserver">${icon('calendar', 22)}<span>Réserver</span></a>` : ''}
+    <a href="/exposition" ${path === '/exposition' ? 'aria-current="page"' : ''}>${icon('image', 22)}<span>Expo</span></a>
+    ${showAccount() ? `<a href="${href}" ${path === href ? 'aria-current="page"' : ''}>${icon('user', 22)}<span>Compte</span></a>` : `<a href="/#horaires" data-spy="horaires">${icon('clock', 22)}<span>Horaires</span></a>`}
   </nav>`;
+}
+
+// Flèche « revenir en haut » : elle apparaît une fois le premier écran passé.
+function toTop() {
+  return `<button type="button" class="totop" data-totop aria-label="Revenir en haut de la page" title="Revenir en haut">${icon('up', 22)}</button>`;
 }
 
 function footer() {
@@ -159,10 +164,19 @@ function setupImages(root) {
   }
 }
 
+// Position d'un bloc dans la page, sans son décalage d'apparition (translateY des blocs [data-reveal]) :
+// scrollIntoView en tiendrait compte et s'arrêterait trop bas, le haut du bloc caché sous l'en-tête.
+function pageTop(el) {
+  let y = 0;
+  for (let n = el; n; n = n.offsetParent) y += n.offsetTop;
+  return y;
+}
+
 function scrollToHash(smooth) {
   const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
-  if (target) target.scrollIntoView({ behavior: smooth && !reducedMotion() ? 'smooth' : 'auto' });
-  else window.scrollTo(0, 0);
+  if (!target) { window.scrollTo(0, 0); return; }
+  const pad = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+  window.scrollTo({ top: Math.max(0, pageTop(target) - pad), behavior: smooth && !reducedMotion() ? 'smooth' : 'auto' });
 }
 
 function paint(view) {
@@ -194,7 +208,7 @@ export async function render(opts = {}) {
 
   const view = document.createElement('div');
   view.className = layout === 'admin' ? 'view view--admin' : 'view';
-  view.innerHTML = layout === 'admin' ? page.render(path) : `${header()}<div id="contenu" class="page">${page.render(path)}</div>${footer()}${tabbar(path)}`;
+  view.innerHTML = layout === 'admin' ? page.render(path) : `${header(path)}<div id="contenu" class="page">${page.render(path)}</div>${footer()}${tabbar(path)}${toTop()}`;
 
   // Transition fluide entre deux pages (si le navigateur la propose).
   if (document.startViewTransition && !reducedMotion() && !samePage && !opts.keepScroll && app.firstElementChild) {
@@ -207,6 +221,7 @@ export async function render(opts = {}) {
   setupReveal(view);
   setupCounters(view);
   setupImages(view);
+  setupSpy(view, path);
   if (layout === 'public') syncTracker();
   // Administrateur : dépôt de photos aux emplacements du site (mode « Photos » à activer sur les pages publiques).
   if (state.user?.role === 'admin') {
@@ -224,6 +239,7 @@ export async function render(opts = {}) {
   document.title = { '/connexion': `Connexion · ${name}`, '/compte': `Mon compte · ${name}`, '/exposition': `L’exposition · ${name}` }[path]
     || (layout === 'admin' ? `Administration · ${name}` : `${name} · Burgers maison à ${state.content.town}`);
   if (!opts.keepScroll) requestAnimationFrame(() => scrollToHash(false));
+  requestAnimationFrame(syncTopButton);
 }
 
 // Le bouton « Modifier les photos » s'efface tant que les flèches de la planche sont à l'écran :
@@ -238,6 +254,38 @@ function watchPill(view) {
   pillWatch = new IntersectionObserver(([entry]) => pill.classList.toggle('is-away', entry.isIntersecting));
   pillWatch.observe(controls);
 }
+
+// La rubrique à l'écran est signalée dans la barre du haut et dans celle du bas (accueil seulement).
+// Une rubrique est « à l'écran » quand elle croise la ligne de lecture, vers le milieu de l'écran ;
+// si deux se croisent (les horaires sont dans « Le resto »), la plus précise l'emporte.
+let spy = null;
+function setupSpy(view, path) {
+  spy?.disconnect();
+  spy = null;
+  const links = [...view.querySelectorAll('[data-spy]')];
+  if (path !== '/' || !links.length || !('IntersectionObserver' in window)) return;
+  const targets = [...new Set(links.map((a) => a.dataset.spy))]
+    .map((id) => document.getElementById(id)).filter(Boolean)
+    .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  const crossing = new Set();
+  spy = new IntersectionObserver((entries) => {
+    for (const e of entries) crossing[e.isIntersecting ? 'add' : 'delete'](e.target);
+    const here = targets.filter((t) => crossing.has(t)).pop()?.id;
+    for (const a of links) a.classList.toggle('is-here', a.dataset.spy === here);
+  }, { rootMargin: '-45% 0px -50% 0px' });
+  targets.forEach((t) => spy.observe(t));
+}
+
+// Flèche « revenir en haut » : visible une fois le premier écran passé.
+function syncTopButton() {
+  document.querySelector('[data-totop]')?.classList.toggle('is-shown', window.scrollY > window.innerHeight * 0.9);
+}
+let topTick = false;
+window.addEventListener('scroll', () => {
+  if (topTick) return;
+  topTick = true;
+  requestAnimationFrame(() => { topTick = false; syncTopButton(); });
+}, { passive: true });
 
 // Mode « Photos » des administrateurs, mémorisé sur cet appareil.
 function photoMode() {
@@ -277,6 +325,12 @@ document.addEventListener('basket:change', (event) => {
 document.addEventListener('click', (event) => {
   const out = event.target.closest('[data-action="logout"]');
   if (out) { event.preventDefault(); logout(); return; }
+  if (event.target.closest('[data-totop]')) {
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+    window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    document.querySelector('.brand')?.focus({ preventScroll: true });
+    return;
+  }
   const mode = event.target.closest('[data-photo-mode]');
   if (mode) {
     const on = !photoMode();

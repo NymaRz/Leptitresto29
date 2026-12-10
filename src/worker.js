@@ -10,10 +10,13 @@ const SESSION_COOKIE = 'pr29_session';
 const SESSION_DAYS = 30;
 const ADMIN_SESSION_HOURS = 12; // session d'administration plus courte
 const DEFAULT_PHOTOS = {
-  restoMain: { image: '/photos/terrasse.webp', objectKey: null },
+  restoMain: { image: '/photos/resto-terrasse.webp', objectKey: null },
   restoInset: { image: '/photos/burger-oignons.webp', objectKey: null },
 };
 const SITE_PHOTO_SLOTS = ['restoMain', 'restoInset'];
+// Anciennes photos par défaut remplacées par une version retouchée (un réglage enregistré peut encore les citer).
+const RETIRED_PHOTOS = { '/photos/terrasse.webp': '/photos/resto-terrasse.webp' };
+const sitePhoto = (image) => RETIRED_PHOTOS[image] || image;
 // Allégé (choix du restaurant) pour tenir dans les 10 ms de calcul par requête de l'offre gratuite Cloudflare Workers.
 // Les anciens mots de passe (100 000 itérations) restent valables et sont convertis à la connexion suivante.
 const PBKDF2_ITERATIONS = 20000;
@@ -675,7 +678,7 @@ async function handleApi(request, env, url) {
     const google = await getConfig(env, 'google', DEFAULT_GOOGLE);
     return json({
       content: await getConfig(env, 'content', {}),
-      photos: Object.fromEntries(SITE_PHOTO_SLOTS.map((k) => [k, photos[k].image])),
+      photos: Object.fromEntries(SITE_PHOTO_SLOTS.map((k) => [k, sitePhoto(photos[k].image)])),
       slides: await listSlides(env),
       planche: await listCutouts(env, { boardOnly: true }),
       reviews: Boolean(google.enabled && google.placeId),
@@ -2055,7 +2058,7 @@ async function restaurantData(env, origin) {
     name: c.restaurantName,
     url: `${origin}/`,
     description: `Burgers et frites maison à ${c.town || 'Fouesnant'} depuis 2015, avec des produits frais et des fournisseurs locaux. Sur place ou à emporter.`,
-    image: [`${origin}/photos/og-image.jpg`, `${origin}/photos/terrasse.webp`],
+    image: [`${origin}/photos/og-image.jpg`, `${origin}/photos/resto-terrasse.webp`],
     logo: `${origin}/icons/icon-512.png`,
     telephone: e164(c.phone),
     address: {

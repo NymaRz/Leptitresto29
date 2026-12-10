@@ -1,4 +1,4 @@
-// Page d'accueil : à la une, carte, click & collect, réservation, exposition, le resto.
+// Page d'accueil : à la une, carte, click & collect, réservation, le resto (l'exposition a sa page).
 
 import { $, $$, esc, money, safeImage, parisNow, addDays, weekdayOf, DAY_NAMES, DAY_SHORT, dateLong, slotLabel, hourLabel, toMinutes, icon, toast, busy, uid, orderSteps } from '../util.js';
 import { api } from '../api.js';
@@ -166,7 +166,7 @@ const soldOutTag = (p) => (p.soldOut ? '<span class="stamp">Épuisé aujourd’h
 function carouselHtml() {
   const slides = state.slides.filter((s) => safeImage(s.image));
   const addZone = isAdmin() ? '<div class="carousel__add photo-only" data-photo-slot="slide:new" data-photo-label="Ajouter un burger de la semaine"></div>' : '';
-  if (!slides.length) return isAdmin() ? `<div class="carousel carousel--empty">${addZone}<p>Aucun burger de la semaine : déposez une photo.</p></div>` : `<div class="carousel carousel--empty"><img src="/photos/terrasse.webp" alt="" loading="lazy"></div>`;
+  if (!slides.length) return isAdmin() ? `<div class="carousel carousel--empty">${addZone}<p>Aucun burger de la semaine : déposez une photo.</p></div>` : `<div class="carousel carousel--empty"><img src="/photos/resto-terrasse.webp" alt="" loading="lazy"></div>`;
   carouselIndex = Math.min(carouselIndex, slides.length - 1);
   return `<div class="carousel" aria-roledescription="carrousel" aria-label="Les burgers de la semaine">
     ${addZone}
@@ -742,23 +742,6 @@ async function submitBooking(form) {
   });
 }
 
-// ---------- Exposition (aperçu) ----------
-
-function expoTeaser() {
-  const list = state.exhibits.filter((e) => safeImage(e.image)).slice(0, 8);
-  if (!list.length) return '';
-  return `<section class="section section--night" id="exposition">
-    <div class="wrap">
-      ${sectionHead('L’exposition', 'Les burgers de la semaine', 'passés.', 'Une nouvelle recette chaque semaine. Faites défiler, ou visitez toute la galerie.', 'section__head--split')}
-    </div>
-    <div class="rail" data-reveal>
-      <div class="rail__track">${list.map((e, i) => `<a href="/exposition#burger-${esc(e.id)}" class="rail__item${e.cutout ? ' rail__item--cutout' : ''}"><img src="${esc(safeImage(e.image))}" alt="${esc(e.title || 'Burger de la semaine')}" loading="lazy" decoding="async"><b class="rail__num">N°${String(i + 1).padStart(2, '0')}</b><span>${esc(e.title || 'Burger de la semaine')}</span></a>`).join('')}
-        <a href="/exposition" class="rail__item rail__item--more"><strong data-count="${state.exhibits.length}">${state.exhibits.length}</strong><span>burgers exposés</span><em>Voir la galerie ${icon('arrow', 16)}</em></a>
-      </div>
-    </div>
-  </section>`;
-}
-
 // ---------- Le resto ----------
 
 // Plan dessiné (scripts/build-plan.mjs) : position du resto sur public/photos/plan-fouesnant.svg, en %.
@@ -793,14 +776,14 @@ function resto() {
       ${numbers()}
       <div class="bento">
         <figure class="bento__photo" data-photo-slot="site:restoMain" data-photo-label="Remplacer la photo" data-reveal>
-          <img src="${esc(safeImage(state.photos.restoMain) || '/photos/terrasse.webp')}" alt="Le P’tit Resto 29 à ${esc(c.town)}" loading="lazy" decoding="async">
+          <img src="${esc(safeImage(state.photos.restoMain) || '/photos/resto-terrasse.webp')}" alt="Le P’tit Resto 29 à ${esc(c.town)}" loading="lazy" decoding="async">
           <figcaption>Bienvenue chez nous</figcaption>
         </figure>
         <div class="bento__card bento__story" data-reveal>
           <p class="bento__quote">Ici, on cuisine des burgers et des frites maison avec des produits frais, choisis auprès de producteurs et d’éleveurs locaux.</p>
           <p>Sur place, l’ambiance est simple et conviviale : une table où l’on vient partager un bon moment, en famille ou entre amis. À emporter, la même cuisine généreuse vous accompagne à la maison, au bureau ou pour profiter du pays fouesnantais.</p>
         </div>
-        <div class="bento__card bento__hours" data-reveal>
+        <div class="bento__card bento__hours" id="horaires" data-reveal>
           <div class="bento__title">${icon('clock', 18)}<h3>Horaires</h3></div>
           ${weekHours()}
         </div>
@@ -951,7 +934,7 @@ function mountReviews(root) {
 
 export function render() {
   restoreBasket();
-  return closureBar() + hero() + bands() + carte() + services() + expoTeaser() + resto() + reviewsSlot();
+  return closureBar() + hero() + bands() + carte() + services() + resto() + reviewsSlot();
 }
 
 function showSlide(index) {
