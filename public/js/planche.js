@@ -114,7 +114,22 @@ const ease = bezier(0.25, 0.1, 0.25, 1);
 function titleHtml(b) {
   const { pre, main } = splitName(b.name);
   const fit = Math.min(1, 9 / Math.max(1, [...main].length));
-  return `<span class="sr-only">${esc(b.name)}</span><span aria-hidden="true">${pre ? `<span class="planche__pre">${esc(pre)}</span>` : ''}<span class="planche__main" style="--fit:${fit.toFixed(3)}">${[...main].map((c) => `<span class="char">${esc(c)}</span>`).join('')}</span></span>`;
+  return `<span class="sr-only">${esc(b.name)}</span><span aria-hidden="true">${pre ? `<span class="planche__pre">${esc(pre)}</span>` : ''}<span class="planche__main" data-fit="${fit.toFixed(3)}" style="--fit:${fit.toFixed(3)}">${[...main].map((c) => `<span class="char">${esc(c)}</span>`).join('')}</span></span>`;
+}
+
+// La Futura est large : un nom long est réduit, d'après sa largeur réelle, pour tenir dans la colonne du texte
+// (la Futura de l'iPhone ou du Mac et Jost n'ont pas tout à fait la même chasse).
+function fitTitle(title) {
+  const main = title?.querySelector('.planche__main');
+  if (!main) return;
+  const base = Number(main.dataset.fit) || 1;
+  main.style.setProperty('--fit', base);
+  const room = title.clientWidth;
+  if (!room) return;
+  const range = document.createRange();
+  range.selectNodeContents(main);
+  const width = range.getBoundingClientRect().width;
+  if (width > room) main.style.setProperty('--fit', (base * room / width * 0.98).toFixed(3));
 }
 
 function tagsHtml(b) {
@@ -361,6 +376,7 @@ export function mountPlanche(section, { burgers, actions }) {
   function fillCopy(get, b) {
     get('label').textContent = labelOf(b, list);
     get('title').innerHTML = titleHtml(b);
+    fitTitle(get('title'));
     get('desc').textContent = b.description || '';
     get('desc').hidden = !b.description;
     get('tags').innerHTML = tagsHtml(b);
@@ -638,7 +654,7 @@ export function mountPlanche(section, { burgers, actions }) {
   let resizeTimer = 0;
   let copyWidth = 0;
   const ro = new ResizeObserver(() => {
-    if (section.offsetWidth !== copyWidth) { copyWidth = section.offsetWidth; reserveCopy(); }
+    if (section.offsetWidth !== copyWidth) { copyWidth = section.offsetWidth; fitTitle(part('title')); reserveCopy(); }
     layout();
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => bakeAll(), 250);
@@ -689,9 +705,13 @@ export function mountPlanche(section, { burgers, actions }) {
     queueHint(900);
   }
   applyStates();
+  fitTitle(part('title'));
   reserveCopy();
   layout();
-  document.fonts?.ready.then(() => { if (st.alive) { reserveCopy(); layout(); } });
+  // Police arrivée après coup (Jost, hors appareils Apple) : le titre et la place réservée sont recalculés.
+  const onFonts = () => { if (st.alive) { fitTitle(part('title')); reserveCopy(); layout(); } };
+  document.fonts?.ready.then(onFonts);
+  document.fonts?.addEventListener?.('loadingdone', onFonts);
   start();
 
   return () => {
@@ -699,6 +719,7 @@ export function mountPlanche(section, { burgers, actions }) {
     ac.abort();
     io.disconnect();
     ro.disconnect();
+    document.fonts?.removeEventListener?.('loadingdone', onFonts);
     stopAutoplay();
     clearTimeout(st.swap);
     clearTimeout(resizeTimer);

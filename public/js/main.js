@@ -240,7 +240,30 @@ export async function render(opts = {}) {
     || (layout === 'admin' ? `Administration · ${name}` : `${name} · Burgers maison à ${state.content.town}`);
   if (!opts.keepScroll) requestAnimationFrame(() => scrollToHash(false));
   requestAnimationFrame(syncTopButton);
+  fitSign();
 }
+
+// Le grand nom du pied de page tient toute la largeur, quelle que soit la Futura servie
+// (celle de l'iPhone ou du Mac, ou Jost ailleurs) : sa taille suit sa largeur réelle.
+function fitSign() {
+  const el = document.querySelector('.footer__sign');
+  if (!el) return;
+  el.style.fontSize = '';
+  const cs = getComputedStyle(el);
+  const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const width = range.getBoundingClientRect().width;
+  if (room > 0 && width > 0) el.style.fontSize = `${(parseFloat(cs.fontSize) * Math.min(1.15, room / width) * 0.995).toFixed(2)}px`;
+}
+let signTick = false;
+window.addEventListener('resize', () => {
+  if (signTick) return;
+  signTick = true;
+  requestAnimationFrame(() => { signTick = false; fitSign(); });
+});
+document.fonts?.addEventListener?.('loadingdone', fitSign);
+document.fonts?.ready.then(fitSign);
 
 // Le bouton « Modifier les photos » s'efface tant que les flèches de la planche sont à l'écran :
 // il les couvrirait, et la planche a son propre bouton « Modifier la planche ».
