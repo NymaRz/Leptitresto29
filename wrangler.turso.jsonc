@@ -1,0 +1,27 @@
+{
+  // Version Cloudflare en production : un seul Worker sert le site (fichiers de public/ embarqués par
+  // scripts/build-static.mjs) et l'API ; base Turso (partagée avec la version Netlify) ; photos dans KV.
+  // Déploiement : « npm run deploy:cloudflare ».
+  // Secret à définir une fois : « npx wrangler secret put TURSO_AUTH_TOKEN -c wrangler.turso.jsonc ».
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "leptitresto29",
+  "main": "src/platform/cloudflare-turso.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "build": { "command": "node scripts/build-static.mjs" },
+  // Identifiant affiché par « npx wrangler kv namespace create MEDIA -c wrangler.turso.jsonc ».
+  "kv_namespaces": [
+    { "binding": "MEDIA", "id": "91b830ed74d948908a9385d645a9a79c" }
+  ],
+  "vars": {
+    "TURSO_DATABASE_URL": "libsql://leptitresto29-nymarz.aws-us-east-2.turso.io",
+    // Pendant la bascule : une photo pas encore copiée est reprise depuis l'ancien site.
+    "MEDIA_FALLBACK_ORIGIN": "https://leptitresto29.netlify.app"
+  },
+  // Détourage automatique des burgers (Cloudflare Images, segment « foreground »).
+  "images": { "binding": "IMAGES" },
+  // Synchronisation Chift (caisse L'Addition) toutes les 5 minutes, active seulement pendant les services.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": true }
+}

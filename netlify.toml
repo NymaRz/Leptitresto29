@@ -1,0 +1,29 @@
+# Version Netlify du site (la version Cloudflare est décrite dans wrangler.jsonc).
+# Fichiers du site : public/ ; API : netlify/functions/api.mjs (base Turso, photos Netlify Blobs).
+
+[build]
+  publish = "public"
+  command = "echo 'Aucune étape de construction : site statique + fonctions.'"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# Page légale et affiche (fichiers à part), puis toutes les autres adresses vers l'application.
+[[redirects]]
+  from = "/mentions-legales"
+  to = "/mentions-legales.html"
+  status = 200
+
+[[redirects]]
+  from = "/affiche-avis"
+  to = "/affiche-avis.html"
+  status = 200
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

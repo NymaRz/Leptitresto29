@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#e8bd4a">
+<title>Affiche « Donnez votre avis » · Le P'tit Resto 29</title>
+<link rel="icon" href="/brand/logo-rond.webp" type="image/webp">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/affiche.css">
+<script type="module" src="/js/affiche.js"></script>
+</head>
+<body class="affiche-page">
+<div class="affiche-bar" data-screen-only>
+  <div class="affiche-bar__in">
+    <a class="btn btn--sm btn--outline-ink" href="/admin/contenu">← Retour à l'admin</a>
+    <div class="affiche-bar__choice" role="radiogroup" aria-label="Format d'impression">
+      <label class="check-pill"><input type="radio" name="format" value="a4" checked><span>Affiche A4</span></label>
+      <label class="check-pill"><input type="radio" name="format" value="cards"><span>4 cartes de table</span></label>
+    </div>
+    <button type="button" class="btn btn--ink" data-print disabled>Imprimer</button>
+  </div>
+  <p class="affiche-bar__tip" data-tip>Préparation de l'affiche…</p>
+</div>
+<main class="affiche-sheet" data-sheet></main>
+</body>
+</html>
